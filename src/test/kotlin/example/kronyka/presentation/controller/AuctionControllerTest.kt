@@ -1,6 +1,7 @@
 package example.kronyka.presentation.controller
 
 import example.kronyka.domain.service.DutchAuctionService
+import example.kronyka.application.DutchPriceReader
 import com.ninjasquad.springmockk.MockkBean
 import example.kronyka.domain.model.*
 import example.kronyka.domain.service.AuctionService
@@ -44,6 +45,8 @@ import kotlin.uuid.Uuid
 @AutoConfigureRestTestClient
 @Import(GlobalExceptionHandler::class, WebConfig::class, SecurityConfig::class, JwtTokenProvider::class)
 class AuctionControllerTest {
+    @MockkBean
+    private lateinit var priceReader: DutchPriceReader
 
     @MockkBean
     private lateinit var auctionService: AuctionService
@@ -1160,10 +1163,7 @@ class AuctionControllerTest {
             val auctionId = Uuid.generateV7()
 
             every {
-                dutchAuctionService.getCurrentPrice(
-                    auctionId = auctionId,
-                    now = any<Instant>()
-                )
+                priceReader.price(auctionId)
             } throws AuctionNotFoundException()
 
             val response = restTestClient.get()

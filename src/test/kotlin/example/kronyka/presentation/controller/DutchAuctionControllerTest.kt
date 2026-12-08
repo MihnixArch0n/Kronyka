@@ -1,5 +1,6 @@
 package example.kronyka.presentation.controller
 
+import example.kronyka.application.DutchPriceReader
 import com.ninjasquad.springmockk.MockkBean
 import example.kronyka.domain.model.AuctionStatus
 import example.kronyka.domain.model.AuctionType
@@ -40,6 +41,8 @@ import kotlin.uuid.Uuid
     SecurityConfig::class
 )
 class DutchAuctionControllerTest {
+    @MockkBean
+    private lateinit var priceReader: DutchPriceReader
 
     @MockkBean
     private lateinit var auctionService: AuctionService

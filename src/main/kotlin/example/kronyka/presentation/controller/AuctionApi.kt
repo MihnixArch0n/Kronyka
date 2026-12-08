@@ -540,6 +540,11 @@ interface AuctionApi {
     @ApiResponses(
         value = [
             SwaggerApiResponse(
+                responseCode = "503",
+                description = "Price read capacity exhausted during cache loading",
+                content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiResponse::class))]
+            ),
+            SwaggerApiResponse(
                 responseCode = "200",
                 description = "Successfully retrieved current Dutch auction price",
                 content = [Content(mediaType = "application/json", schema = Schema(implementation = DutchPriceResponse::class))]

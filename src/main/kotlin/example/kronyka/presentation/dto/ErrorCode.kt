@@ -37,6 +37,7 @@ enum class ErrorCode(
         HttpStatus.BAD_REQUEST
     ),
 
+    PRICE_READ_BUSY(2013, "Dutch price read capacity exhausted", HttpStatus.SERVICE_UNAVAILABLE),
     DUTCH_PURCHASE_CONFLICT(
         2012,
         "Dutch auction has already been purchased or modified",

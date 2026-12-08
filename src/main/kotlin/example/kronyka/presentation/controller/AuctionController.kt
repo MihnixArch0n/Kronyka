@@ -10,11 +10,13 @@ import example.kronyka.presentation.dto.*
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.RestController
 import kotlin.uuid.Uuid
+import example.kronyka.application.DutchPriceReader
 
 @RestController
 class AuctionController(
     private val auctionService: AuctionService,
     private val vickreyAuctionService: VickreyAuctionService,
+    private val priceReader: DutchPriceReader,
     private val dutchAuctionService: DutchAuctionService
 ) : AuctionApi {
 
@@ -127,7 +129,7 @@ class AuctionController(
     }
 
     override fun getDutchPrice(id: Uuid): ApiResponse<DutchPriceResponse> {
-        val price = dutchAuctionService.getCurrentPrice(id)
+        val price = priceReader.price(id)
 
         return ApiResponse.success(
             DutchPriceResponse(

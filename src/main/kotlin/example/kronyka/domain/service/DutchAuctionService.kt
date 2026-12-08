@@ -124,7 +124,7 @@ class DutchAuctionService(
         return getDutchAuction(auctionId)
     }
 
-    private fun getDutchAuction(auctionId: Uuid): DutchAuction {
+    fun getDutchAuction(auctionId: Uuid): DutchAuction {
         val auction = auctionRepository.findById(auctionId)
             ?: throw AuctionNotFoundException()
 
