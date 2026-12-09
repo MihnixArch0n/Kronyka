@@ -1,5 +1,6 @@
 package example.kronyka.presentation.advice
 
+import example.kronyka.application.AuthCapacityExhausted
 import example.kronyka.application.PriceReadBusy
 import example.kronyka.domain.model.DutchPurchaseConflictException
 import example.kronyka.domain.model.AppException
@@ -28,6 +29,12 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 @RestControllerAdvice
 class GlobalExceptionHandler {
+    @ExceptionHandler(AuthCapacityExhausted::class)
+    fun handleAuthCapacityExhausted(): ResponseEntity<ApiResponse<Unit>> {
+        val code = ErrorCode.AUTH_CAPACITY_EXHAUSTED
+        return ResponseEntity.status(code.httpStatus).body(ApiResponse.error<Unit>(code, code.message))
+    }
+
     @ExceptionHandler(PriceReadBusy::class)
     fun handlePriceReadBusy(): ResponseEntity<ApiResponse<Unit>> {
         val code = ErrorCode.PRICE_READ_BUSY

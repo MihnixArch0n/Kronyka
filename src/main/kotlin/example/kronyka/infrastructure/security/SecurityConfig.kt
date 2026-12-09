@@ -2,6 +2,9 @@ package example.kronyka.infrastructure.security
 
 import example.kronyka.presentation.dto.ApiResponse
 import example.kronyka.presentation.dto.ErrorCode
+import io.micrometer.core.instrument.MeterRegistry
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpHeaders
@@ -19,10 +22,14 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import tools.jackson.databind.ObjectMapper
 
 @Configuration
+@EnableConfigurationProperties(BCryptBulkheadSettings::class)
 class SecurityConfig {
 
     @Bean
-    fun passwordEncoder(): PasswordEncoder = BCryptPasswordEncoder()
+    fun passwordEncoder(settings: BCryptBulkheadSettings, meters: ObjectProvider<MeterRegistry>): PasswordEncoder {
+        val bcrypt = BCryptPasswordEncoder()
+        return if (settings.enabled) BCryptBulkhead(bcrypt, settings, meters.getObject()) else bcrypt
+    }
 
     @Bean
     fun userDetailsService(): UserDetailsService = UserDetailsService { username ->
