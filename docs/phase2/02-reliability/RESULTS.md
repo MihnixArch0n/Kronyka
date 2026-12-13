@@ -220,6 +220,36 @@ Raw output: [evidence/b05-scale-load-run.txt](evidence/b05-scale-load-run.txt),
 [evidence/b05-full-regression-run.txt](evidence/b05-full-regression-run.txt),
 [evidence/b05-openapi-vs-v1.txt](evidence/b05-openapi-vs-v1.txt).
 
+### Review fix: first commitment versus reveal (2026-12-13)
+
+The team lead's review of PR #2 found a schedule that no test covered. The lead showed it in SQL on
+PostgreSQL 18. It was then reproduced through the application code. Cause and fix:
+[REPORT.md](REPORT.md), section 8; [ADR-003](../adr/ADR-003-transaction-boundary.md), amendment.
+
+| # | Scenario (schedule) | Expected | Before the fix (`1499503`) | After the fix |
+|---|---|---|---|---|
+| 12 | A bidder with no bid: commitment B passes its checks (deadline included) and pauses before its write; commitment A of the same bidder is accepted; the commit deadline passes; the reveal of A is accepted; B continues | B and the reveal not both accepted; an accepted reveal stays stored | Both accepted. The stored bid is no longer revealed (`actualBid` null) and carries B's hash. The reveal response said "revealed" | B refused with `400 INVALID_AUCTION_STATE` ("Not in commit phase") after one retry; the reveal is accepted and stays stored (A's hash, `actualBid` 1,000,000) |
+
+Why the earlier tests missed it: `VickreyRecommitRevealRaceTest` (scenario 4) has the bid row stored
+already, so the reveal waits on its row lock. `VickreyConcurrentCommitTest` (scenario 3) has two first
+commitments but no deadline and no reveal between them. Their pause point (after the bid read) is before
+the deadline check, so a paused commitment re-checks the deadline when it continues. The new test pauses
+at a new hook, `beforeBidWrite`, which runs after every check.
+
+| Test | Runs | Before the fix | After the fix |
+|---|---|---|---|
+| `VickreyFirstCommitRevealRaceTest` (new, PostgreSQL) | 3 | 3 failed | pass |
+| Race suite, every class (PostgreSQL) | 78 | — | 78 pass, 0 errors |
+| `TransactionalAuctionUseCasesTest`, 3 new tests (H2): the same schedule with a scripted clock, a recommit during the commit phase, at most one retry | 3 | — | pass |
+| `VickreyAuctionServiceSpec`, 1 new case (fakes) | 1 | — | pass |
+| Default suite (H2), `./gradlew test bootJar` | 240 | — | 208 pass, 0 fail, 32 skipped: the 27 PostgreSQL tests (not enabled in this run; they pass in the race-suite run above) and the 5 tests skipped as before; `bootJar` builds |
+
+Environment: PostgreSQL 18.7 from `deploy/postgres-test/compose.yaml` (same pinned image as section 1) on
+host port 55433, Windows 11 with Docker Desktop 29.8.0, Temurin JDK 25. Raw output:
+[evidence/review-first-commit-reveal-before-fix.txt](evidence/review-first-commit-reveal-before-fix.txt)
+(application code `1499503`, only the test and its hook added),
+[evidence/review-first-commit-reveal-after-fix.txt](evidence/review-first-commit-reveal-after-fix.txt).
+
 ## 4. Benchmarks (V1, V2-single, V2-dual)
 
 One Kaggle notebook session (2026-12-10, `src/test/k6/run_kaggle_v2.sh`, suite `full`) ran the

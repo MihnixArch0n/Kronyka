@@ -1,7 +1,8 @@
 # Phase 2 / Stage 2 (V2) — Transaction and multi-instance reliability: report
 
-> Status: **B01–B06 done on V1 (`64f0d0a`)**, benchmark included. Remaining: Member 1's review of the CI
-> job, the `phase2-v2` tag and the open team questions (section 5).
+> Status: **B01–B06 done on V1 (`64f0d0a`)**, benchmark included. The race found in the team lead's review
+> of PR #2 is fixed (section 8). Remaining: Member 1's review of the CI job, the `phase2-v2` tag and the
+> open team questions (section 5).
 
 ## 1. Scope
 
@@ -14,7 +15,7 @@ committed-change notification for cache invalidation. Plan: `B01`–`B06`.
 | Task | Done before V1 | Remaining (needs V1 or team input) |
 |---|---|---|
 | B01 PostgreSQL tests | Disposable PostgreSQL 18.7 suite, 9 Vickrey + Dutch race scenarios, before-fix evidence on V0; V1 intake check, merge of V1 (`64f0d0a`) and rerun on clean V1: all races reproduce unchanged | CI job for the PostgreSQL suite added (`8cfc74c`), to be reviewed by Member 1, who owns CI; re-merge if `phase2-v1` is tagged on a different commit |
-| B02 Transaction boundary | Race suite reworked after an independent review; row locks (`FOR SHARE` / `FOR UPDATE`), database-clock deadlines after the lock, stored-bid read-back, controller and scheduler wired through `AuctionUseCases`; race suite 68/68 pass | — (contract renames done in B06) |
+| B02 Transaction boundary | Race suite reworked after an independent review; row locks (`FOR SHARE` / `FOR UPDATE`), database-clock deadlines after the lock, stored-bid read-back, controller and scheduler wired through `AuctionUseCases`; race suite 68/68 pass. Review fix (2026-12-13): an overtaken first commitment is rolled back and retried once (section 8); race suite 78/78 pass | — (contract renames done in B06) |
 | B03 Settlement | Idempotent settlement (`SettlementAttempt`: settled or a counted no-op), due auctions selected with the database clock, deterministic tie-break, `kronyka.settlement.*` metrics, scheduler on every instance; 3 concurrent scheduler instances: each of 20 auctions settled once, 0 errors | — (rerun in B04 and B05) |
 | B04 Two instances | `compose.scale.yaml`, Nginx; one-shot migration step with the V1 SQL files (schema creation off on both instances), health check that also works in the `benchmark` profile, per-instance budget = half of the V1 benchmark budget (heap 512m, pool 5, G1 pinned); failover on both instances, stop and kill, default and benchmark profiles: 0 errors, recovery about 13 s | — (Kaggle start in `run_kaggle_v2.sh`, B06) |
 | B05 Verification | Every work-plan scenario verified: PostgreSQL suite plus `SettlementWorkerCrashTest` (worker killed inside its transaction) and 1000 Dutch buyers; through Nginx with k6: 100/1000 buyers, one instance killed or stopped at 100 and 300 requests/s, a settlement worker killed while 3000 auctions drain; full regression (284 tests) and OpenAPI identical to V1. Fix found: `least_conn` balancing (a rejoining cold instance was overloaded under round robin) | — |
@@ -114,3 +115,63 @@ Details, tables and spreads: [RESULTS.md](RESULTS.md), section 4.
   write loads (two JVMs and Nginx share the cores with PostgreSQL and k6), shorter P99 at 1000 VUs and in the
   spike (−8 %), and Vickrey settlement lag P95 3.9 s against 9.4 s. Its purpose is availability (B05),
   not throughput on one machine.
+
+## 8. Review finding: a first commitment could overwrite a revealed bid (fixed 2026-12-13)
+
+Found by the team lead in the review of PR #2 (shown in SQL on PostgreSQL 18), then reproduced through
+the application code by `VickreyFirstCommitRevealRaceTest`.
+
+### Problem
+
+A bidder sends two first commitments at almost the same time, for example from two tabs. One of them (B)
+passes its deadline check and is delayed before it writes. Meanwhile the other (A) is stored, the commit
+deadline passes, and the bidder reveals A successfully. When B finally writes, it replaces the revealed bid
+with B's unrevealed commitment. The bidder was told the reveal succeeded, but settlement no longer counts
+it and can choose the wrong winner and price. Before the fix this happened in 3 of 3 runs
+([RESULTS.md](RESULTS.md), section 3, scenario 12).
+
+### Cause
+
+- B02 protects a commitment with a lock on the bidder's bid row, but **a first commitment has no row to
+  lock**. Under `read committed`, PostgreSQL locks nothing for a row that does not exist.
+- Commit and reveal hold only the shared lock on the auction, so the reveal does not wait for B.
+- B's upsert (`INSERT … ON CONFLICT DO UPDATE`) updates the row that A committed after B's read, which
+  `read committed` allows. It writes every column, including `is_revealed`, `actual_bid` and
+  `revealed_at`.
+- The existing race tests missed the schedule. Their pause point is before the deadline check, and the
+  recommit test starts with the bid row already stored.
+
+### Fix
+
+```mermaid
+sequenceDiagram
+    participant B as Commitment B (late)
+    participant DB as PostgreSQL
+    participant A as Commitment A, then reveal of A
+    B->>DB: lock auction (shared), read bid: none, deadline OK
+    A->>DB: insert bid A, COMMIT
+    A->>DB: deadline passes, reveal A, COMMIT
+    B->>DB: upsert bid (writes over row A)
+    B->>DB: read back: stored id is A's, not B's
+    B->>DB: ROLLBACK (row A unchanged)
+    B->>DB: retry: lock auction, lock bid row A, deadline passed
+    DB-->>B: 400 INVALID_AUCTION_STATE
+```
+
+- After its upsert, `VickreyAuctionService.commitBid` already reads the stored row back (B02). If the
+  stored id is not the id this commitment created, another commitment created the row first. The method
+  then throws `ConcurrentFirstCommitmentException`, and the transaction is rolled back, so the overwrite
+  is never visible.
+- `TransactionalAuctionUseCases.commitBid` catches it and runs the commitment once more in a new
+  transaction. The row exists now, so the retry locks it and judges the deadline again, like any
+  recommitment. During the commit phase the retry succeeds as a recommitment. After the deadline it is
+  refused.
+- Unchanged: the bid upsert (`AGENTS.md` rule 5), the locks, the 12 endpoints and their statuses, the
+  notification contract (a rolled-back attempt announces nothing; one `BID_COMMITTED` per accepted
+  commitment), the schema. The exception is internal and never reaches the API.
+- Cost: only an overtaken first commitment runs twice, which needs two first commitments of one bidder
+  at nearly the same time. Every other commitment runs the same queries as before (the read-back exists
+  since B02), so the B06 benchmark still applies.
+
+Decision and alternatives: [ADR-003](../adr/ADR-003-transaction-boundary.md), amendment of 2026-12-13.
+Tests and evidence: [RESULTS.md](RESULTS.md), section 3, "Review fix".

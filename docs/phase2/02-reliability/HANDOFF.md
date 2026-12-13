@@ -77,6 +77,11 @@ Every write already goes through it; the cache invalidator replaces the `auction
 
 - Before-fix race evidence on V0: [RESULTS.md](RESULTS.md), [evidence/](evidence/)
 - V1 intake rerun and after-fix race suite: [RESULTS.md](RESULTS.md), sections 1–3
+- Fix from the team lead's review (2026-12-13): a first commitment could overwrite a bid revealed after the
+  deadline; an overtaken first commitment is now rolled back and retried once ([REPORT.md](REPORT.md),
+  section 8). For integration nothing changes: the API and its statuses, the notification contract (one
+  `BID_COMMITTED` per accepted commitment, none for a rolled-back attempt), the schema, the configuration
+  and the known limitations above stay as they were.
 - Benchmark V1 / V2-single / V2-dual on Kaggle (B06): [RESULTS.md](RESULTS.md), section 4, and
   [evidence/b06-kaggle-benchmark.txt](evidence/b06-kaggle-benchmark.txt). Rerun with
   `src/test/k6/run_kaggle_v2.sh` (versions via `BENCHMARK_VERSIONS`) and summarise with
