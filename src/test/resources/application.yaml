@@ -9,7 +9,7 @@ spring:
     password: ""
   exposed:
     generate-ddl: true
-    show-sql: true
+    show-sql: false
 
 kronyka:
   auction:
