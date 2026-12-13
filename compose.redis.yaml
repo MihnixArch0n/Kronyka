@@ -1,6 +1,7 @@
 services:
   redis:
     image: redis:7.4.2-alpine
+    restart: unless-stopped
     command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
   app:
     environment:
