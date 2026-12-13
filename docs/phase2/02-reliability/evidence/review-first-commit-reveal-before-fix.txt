@@ -1,0 +1,27 @@
+PostgreSQL race suite results
+=============================
+Application code : 1499503 + new test VickreyFirstCommitRevealRaceTest and beforeBidWrite hook only (application code unchanged); local Docker PostgreSQL 18.7-alpine (deploy/postgres-test, port 55433), Windows 11, JDK 25
+Git revision     : 1499503 (with uncommitted changes)
+Recorded         : 2026-12-13T01:19:42+07:00
+
+PASSED = every assertion held. FAILED = an assertion failed (the invariant was violated in that run).
+ERROR = the run never reached its assertions (harness or infrastructure problem); not a violation.
+The [race-evidence] lines of a test class follow its runs in execution order; a run that ends in
+ERROR before recording prints no line, so match lines to runs by their content, not by position.
+
+Summary
+-------
+VickreyFirstCommitRevealRaceTest: 3 runs, 3 failed, 0 errors, 0 skipped
+Total: 3 runs, 3 failed, 0 errors, 0 skipped
+
+Details
+-------
+FAILED  VickreyFirstCommitRevealRaceTest > reveal lands while a first commitment that passed the deadline check is paused before its write() :: repetition 1 of 3
+        io.kotest.assertions.MultiAssertionError: The following 4 assertions failed:
+FAILED  VickreyFirstCommitRevealRaceTest > reveal lands while a first commitment that passed the deadline check is paused before its write() :: repetition 2 of 3
+        io.kotest.assertions.MultiAssertionError: The following 4 assertions failed:
+FAILED  VickreyFirstCommitRevealRaceTest > reveal lands while a first commitment that passed the deadline check is paused before its write() :: repetition 3 of 3
+        io.kotest.assertions.MultiAssertionError: The following 4 assertions failed:
+        [race-evidence] first-commit-vs-reveal | lateCommit=OK(bid=01a26b7b-17ab-7653-a17b-024ff2e27edc, revealed=false, createdAt=2026-12-12T18:19:18.826690Z) | earlyCommit=OK(bid=01a26b7b-17ab-7653-a17b-024ff2e27edc, revealed=false, createdAt=2026-12-12T18:19:18.826690Z) | reveal=OK(bid=01a26b7b-17ab-7653-a17b-024ff2e27edc, revealed=true, createdAt=2026-12-12T18:19:18.826690Z) | revealWaited=false | rows=1 | final.revealed=false | final.actualBid=null | final.hashIsEarlyCommitment=false
+        [race-evidence] first-commit-vs-reveal | lateCommit=OK(bid=01a26b7b-1f96-7371-a935-cf9c93a12106, revealed=false, createdAt=2026-12-12T18:19:20.854996Z) | earlyCommit=OK(bid=01a26b7b-1f96-7371-a935-cf9c93a12106, revealed=false, createdAt=2026-12-12T18:19:20.854996Z) | reveal=OK(bid=01a26b7b-1f96-7371-a935-cf9c93a12106, revealed=true, createdAt=2026-12-12T18:19:20.854996Z) | revealWaited=false | rows=1 | final.revealed=false | final.actualBid=null | final.hashIsEarlyCommitment=false
+        [race-evidence] first-commit-vs-reveal | lateCommit=OK(bid=01a26b7b-26db-7131-962c-bf5cb0d00c51, revealed=false, createdAt=2026-12-12T18:19:22.715292Z) | earlyCommit=OK(bid=01a26b7b-26db-7131-962c-bf5cb0d00c51, revealed=false, createdAt=2026-12-12T18:19:22.715292Z) | reveal=OK(bid=01a26b7b-26db-7131-962c-bf5cb0d00c51, revealed=true, createdAt=2026-12-12T18:19:22.715292Z) | revealWaited=false | rows=1 | final.revealed=false | final.actualBid=null | final.hashIsEarlyCommitment=false

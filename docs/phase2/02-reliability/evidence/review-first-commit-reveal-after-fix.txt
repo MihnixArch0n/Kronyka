@@ -1,0 +1,186 @@
+PostgreSQL race suite results
+=============================
+Application code : 1499503 + fix for the first-commitment race (ConcurrentFirstCommitmentException, one retry in TransactionalAuctionUseCases) + VickreyFirstCommitRevealRaceTest; local Docker PostgreSQL 18.7-alpine (deploy/postgres-test, port 55433), Windows 11, JDK 25
+Git revision     : 1499503 (with uncommitted changes)
+Recorded         : 2026-12-13T01:33:55+07:00
+
+PASSED = every assertion held. FAILED = an assertion failed (the invariant was violated in that run).
+ERROR = the run never reached its assertions (harness or infrastructure problem); not a violation.
+The [race-evidence] lines of a test class follow its runs in execution order; a run that ends in
+ERROR before recording prints no line, so match lines to runs by their content, not by position.
+
+Summary
+-------
+AgreedConcurrencyRulesTest: 7 runs, 0 failed, 0 errors, 0 skipped
+ConcurrentSettlementTest: 6 runs, 0 failed, 0 errors, 0 skipped
+DatabaseClockPostgresTest: 1 runs, 0 failed, 0 errors, 0 skipped
+DutchMultiInstanceRaceTest: 19 runs, 0 failed, 0 errors, 0 skipped
+PostgresEnvironmentTest: 1 runs, 0 failed, 0 errors, 0 skipped
+SettlementWorkerCrashTest: 3 runs, 0 failed, 0 errors, 0 skipped
+SettlementWorkerRaceTest: 4 runs, 0 failed, 0 errors, 0 skipped
+UncommittedWriteRaceTest: 12 runs, 0 failed, 0 errors, 0 skipped
+VickreyCancelSettlementRaceTest: 6 runs, 0 failed, 0 errors, 0 skipped
+VickreyCommitCancelRaceTest: 6 runs, 0 failed, 0 errors, 0 skipped
+VickreyConcurrentCommitTest: 4 runs, 0 failed, 0 errors, 0 skipped
+VickreyFirstCommitRevealRaceTest: 3 runs, 0 failed, 0 errors, 0 skipped
+VickreyRecommitRevealRaceTest: 3 runs, 0 failed, 0 errors, 0 skipped
+VickreyRevealSettlementRaceTest: 3 runs, 0 failed, 0 errors, 0 skipped
+Total: 78 runs, 0 failed, 0 errors, 0 skipped
+
+Details
+-------
+PASSED  AgreedConcurrencyRulesTest > commitments of different bidders do not wait for each other() :: repetition 1 of 3
+PASSED  AgreedConcurrencyRulesTest > commitments of different bidders do not wait for each other() :: repetition 2 of 3
+PASSED  AgreedConcurrencyRulesTest > commitments of different bidders do not wait for each other() :: repetition 3 of 3
+PASSED  AgreedConcurrencyRulesTest > commit and cancel started at the same moment never both succeed()
+PASSED  AgreedConcurrencyRulesTest > a commitment that waits on the auction lock past the deadline is rejected() :: repetition 1 of 3
+PASSED  AgreedConcurrencyRulesTest > a commitment that waits on the auction lock past the deadline is rejected() :: repetition 2 of 3
+PASSED  AgreedConcurrencyRulesTest > a commitment that waits on the auction lock past the deadline is rejected() :: repetition 3 of 3
+        [race-evidence] parallel-commits | first=OK(bid=01a26b86-06df-7332-9869-2155442a3aca, revealed=false, createdAt=2026-12-12T18:31:15.420847Z) | second=OK(bid=01a26b86-06c4-7741-967f-f9e938fd5dd5, revealed=false, createdAt=2026-12-12T18:31:15.392390Z) | secondWaited=false
+        [race-evidence] parallel-commits | first=OK(bid=01a26b86-07e5-70bc-988c-c41a225d37a8, revealed=false, createdAt=2026-12-12T18:31:15.684040Z) | second=OK(bid=01a26b86-07da-74a1-be5f-49c4ef32b5dd, revealed=false, createdAt=2026-12-12T18:31:15.672656Z) | secondWaited=false
+        [race-evidence] parallel-commits | first=OK(bid=01a26b86-085e-72dc-97e4-cb0e6e3d6378, revealed=false, createdAt=2026-12-12T18:31:15.803394Z) | second=OK(bid=01a26b86-0851-74eb-9276-2645027d4ed3, revealed=false, createdAt=2026-12-12T18:31:15.792113Z) | secondWaited=false
+        [race-evidence] free-running-commit-vs-cancel | iterations=200 | bothSucceeded=0 | cancelledWithBid=0 | commitWon=95 | cancelWon=105
+        [race-evidence] commit-waits-past-deadline | commit=FAIL(400 InvalidAuctionStateException: Not in commit phase) | final.bids=0
+        [race-evidence] commit-waits-past-deadline | commit=FAIL(400 InvalidAuctionStateException: Not in commit phase) | final.bids=0
+        [race-evidence] commit-waits-past-deadline | commit=FAIL(400 InvalidAuctionStateException: Not in commit phase) | final.bids=0
+PASSED  ConcurrentSettlementTest > second worker settles while the first worker is paused after reading the auction() :: repetition 1 of 3
+PASSED  ConcurrentSettlementTest > second worker settles while the first worker is paused after reading the auction() :: repetition 2 of 3
+PASSED  ConcurrentSettlementTest > second worker settles while the first worker is paused after reading the auction() :: repetition 3 of 3
+PASSED  ConcurrentSettlementTest > four workers start settling the same auction at once() :: repetition 1 of 3
+PASSED  ConcurrentSettlementTest > four workers start settling the same auction at once() :: repetition 2 of 3
+PASSED  ConcurrentSettlementTest > four workers start settling the same auction at once() :: repetition 3 of 3
+        [race-evidence] two-workers-interleaved | worker1=OK(Settled(result=SettlementResult(winnerId=01a26b86-36b8-70a6-b283-b1396a7f60b0, auctionId=01a26b86-36be-7015-b717-2932d0faba29, finalPrice=150000, secondBidderId=01a26b86-36b8-70a5-b98b-fdc14b819f98), lag=10m 3.035016s)) | worker2=OK(AlreadySettled(result=SettlementResult(winnerId=01a26b86-36b8-70a6-b283-b1396a7f60b0, auctionId=01a26b86-36be-7015-b717-2932d0faba29, finalPrice=150000, secondBidderId=01a26b86-36b8-70a5-b98b-fdc14b819f98))) | worker2Waited=true | final.status=SETTLED | final.version=0 | terminalWrites=1
+        [race-evidence] two-workers-interleaved | worker1=OK(Settled(result=SettlementResult(winnerId=01a26b86-42fa-771c-84cf-e2507d4e57bf, auctionId=01a26b86-42ff-7548-ab13-25879911cc64, finalPrice=150000, secondBidderId=01a26b86-42fa-771b-91ed-d2d7f4e23292), lag=10m 3.032282s)) | worker2=OK(AlreadySettled(result=SettlementResult(winnerId=01a26b86-42fa-771c-84cf-e2507d4e57bf, auctionId=01a26b86-42ff-7548-ab13-25879911cc64, finalPrice=150000, secondBidderId=01a26b86-42fa-771b-91ed-d2d7f4e23292))) | worker2Waited=true | final.status=SETTLED | final.version=0 | terminalWrites=1
+        [race-evidence] two-workers-interleaved | worker1=OK(Settled(result=SettlementResult(winnerId=01a26b86-4f2f-7568-911f-275fdbb2d5bc, auctionId=01a26b86-4f35-75fb-a80a-efddcf93bcb1, finalPrice=150000, secondBidderId=01a26b86-4f2f-7567-8c85-459a25f7e61f), lag=10m 3.023043s)) | worker2=OK(AlreadySettled(result=SettlementResult(winnerId=01a26b86-4f2f-7568-911f-275fdbb2d5bc, auctionId=01a26b86-4f35-75fb-a80a-efddcf93bcb1, finalPrice=150000, secondBidderId=01a26b86-4f2f-7567-8c85-459a25f7e61f))) | worker2Waited=true | final.status=SETTLED | final.version=0 | terminalWrites=1
+        [race-evidence] four-workers-free-race | successes=4 | results=[OK(AlreadySettled(result=SettlementResult(winnerId=01a26b86-5b3e-7361-8a08-bc7ad66aa21c, auctionId=01a26b86-5b46-7283-8fb7-d595b32def3a, finalPrice=150000, secondBidderId=01a26b86-5b3e-7360-ba19-1127ed9353f0))), OK(AlreadySettled(result=SettlementResult(winnerId=01a26b86-5b3e-7361-8a08-bc7ad66aa21c, auctionId=01a26b86-5b46-7283-8fb7-d595b32def3a, finalPrice=150000, secondBidderId=01a26b86-5b3e-7360-ba19-1127ed9353f0))), OK(Settled(result=SettlementResult(winnerId=01a26b86-5b3e-7361-8a08-bc7ad66aa21c, auctionId=01a26b86-5b46-7283-8fb7-d595b32def3a, finalPrice=150000, secondBidderId=01a26b86-5b3e-7360-ba19-1127ed9353f0), lag=10m 0.020362s)), OK(AlreadySettled(result=SettlementResult(winnerId=01a26b86-5b3e-7361-8a08-bc7ad66aa21c, auctionId=01a26b86-5b46-7283-8fb7-d595b32def3a, finalPrice=150000, secondBidderId=01a26b86-5b3e-7360-ba19-1127ed9353f0)))] | final.status=SETTLED | terminalWrites=1
+        [race-evidence] four-workers-free-race | successes=4 | results=[OK(AlreadySettled(result=SettlementResult(winnerId=01a26b86-5b8d-762e-a1ec-d344f1b55c17, auctionId=01a26b86-5b92-77e0-b301-13a825bee9c6, finalPrice=150000, secondBidderId=01a26b86-5b8d-762d-af7d-45391c02db96))), OK(Settled(result=SettlementResult(winnerId=01a26b86-5b8d-762e-a1ec-d344f1b55c17, auctionId=01a26b86-5b92-77e0-b301-13a825bee9c6, finalPrice=150000, secondBidderId=01a26b86-5b8d-762d-af7d-45391c02db96), lag=10m 0.018069s)), OK(AlreadySettled(result=SettlementResult(winnerId=01a26b86-5b8d-762e-a1ec-d344f1b55c17, auctionId=01a26b86-5b92-77e0-b301-13a825bee9c6, finalPrice=150000, secondBidderId=01a26b86-5b8d-762d-af7d-45391c02db96))), OK(AlreadySettled(result=SettlementResult(winnerId=01a26b86-5b8d-762e-a1ec-d344f1b55c17, auctionId=01a26b86-5b92-77e0-b301-13a825bee9c6, finalPrice=150000, secondBidderId=01a26b86-5b8d-762d-af7d-45391c02db96)))] | final.status=SETTLED | terminalWrites=1
+        [race-evidence] four-workers-free-race | successes=4 | results=[OK(AlreadySettled(result=SettlementResult(winnerId=01a26b86-5bd5-7382-9054-fb9cf63becc0, auctionId=01a26b86-5bda-738d-b89e-aa21035f83f5, finalPrice=150000, secondBidderId=01a26b86-5bd5-7381-acb6-8d866f1a05ad))), OK(Settled(result=SettlementResult(winnerId=01a26b86-5bd5-7382-9054-fb9cf63becc0, auctionId=01a26b86-5bda-738d-b89e-aa21035f83f5, finalPrice=150000, secondBidderId=01a26b86-5bd5-7381-acb6-8d866f1a05ad), lag=10m 0.017866s)), OK(AlreadySettled(result=SettlementResult(winnerId=01a26b86-5bd5-7382-9054-fb9cf63becc0, auctionId=01a26b86-5bda-738d-b89e-aa21035f83f5, finalPrice=150000, secondBidderId=01a26b86-5bd5-7381-acb6-8d866f1a05ad))), OK(AlreadySettled(result=SettlementResult(winnerId=01a26b86-5bd5-7382-9054-fb9cf63becc0, auctionId=01a26b86-5bda-738d-b89e-aa21035f83f5, finalPrice=150000, secondBidderId=01a26b86-5bd5-7381-acb6-8d866f1a05ad)))] | final.status=SETTLED | terminalWrites=1
+PASSED  DatabaseClockPostgresTest > database clock keeps moving inside one transaction while now() stays frozen()
+        [race-evidence] database-clock | clockAdvancedInsideTransaction=154.155ms | nowFrozen=true | databaseMinusApplicationClock=-1.720900ms
+PASSED  DutchMultiInstanceRaceTest > purchase and cancel start at the same moment() :: repetition 1 of 10
+PASSED  DutchMultiInstanceRaceTest > purchase and cancel start at the same moment() :: repetition 2 of 10
+PASSED  DutchMultiInstanceRaceTest > purchase and cancel start at the same moment() :: repetition 3 of 10
+PASSED  DutchMultiInstanceRaceTest > purchase and cancel start at the same moment() :: repetition 4 of 10
+PASSED  DutchMultiInstanceRaceTest > purchase and cancel start at the same moment() :: repetition 5 of 10
+PASSED  DutchMultiInstanceRaceTest > purchase and cancel start at the same moment() :: repetition 6 of 10
+PASSED  DutchMultiInstanceRaceTest > purchase and cancel start at the same moment() :: repetition 7 of 10
+PASSED  DutchMultiInstanceRaceTest > purchase and cancel start at the same moment() :: repetition 8 of 10
+PASSED  DutchMultiInstanceRaceTest > purchase and cancel start at the same moment() :: repetition 9 of 10
+PASSED  DutchMultiInstanceRaceTest > purchase and cancel start at the same moment() :: repetition 10 of 10
+PASSED  DutchMultiInstanceRaceTest > cancel lands while a purchase is paused after reading the auction() :: repetition 1 of 3
+PASSED  DutchMultiInstanceRaceTest > cancel lands while a purchase is paused after reading the auction() :: repetition 2 of 3
+PASSED  DutchMultiInstanceRaceTest > cancel lands while a purchase is paused after reading the auction() :: repetition 3 of 3
+PASSED  DutchMultiInstanceRaceTest > purchase lands while a cancel is paused after reading the auction() :: repetition 1 of 3
+PASSED  DutchMultiInstanceRaceTest > purchase lands while a cancel is paused after reading the auction() :: repetition 2 of 3
+PASSED  DutchMultiInstanceRaceTest > purchase lands while a cancel is paused after reading the auction() :: repetition 3 of 3
+PASSED  DutchMultiInstanceRaceTest > exactly one of many concurrent buyers wins() :: repetition 1 of 3
+PASSED  DutchMultiInstanceRaceTest > exactly one of many concurrent buyers wins() :: repetition 2 of 3
+PASSED  DutchMultiInstanceRaceTest > exactly one of many concurrent buyers wins() :: repetition 3 of 3
+        [race-evidence] dutch-buy-cancel-free-race | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-buy-cancel-free-race | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-buy-cancel-free-race | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-buy-cancel-free-race | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-buy-cancel-free-race | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-buy-cancel-free-race | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-buy-cancel-free-race | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-buy-cancel-free-race | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-buy-cancel-free-race | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-buy-cancel-free-race | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-cancel-during-buy | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-cancel-during-buy | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-cancel-during-buy | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-buy-during-cancel | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-buy-during-cancel | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-buy-during-cancel | buy=FAIL(409 DutchPurchaseConflictException: Dutch auction has already been purchased or modified) | cancel=OK(status=CANCELLED, winner=null, version=1) | final.status=CANCELLED | final.winner=null | final.version=1
+        [race-evidence] dutch-100-buyers | successes=1 | failures={409 DutchPurchaseConflictException=99} | final.status=SOLD | final.version=1 | final.price=950000
+        [race-evidence] dutch-100-buyers | successes=1 | failures={409 DutchPurchaseConflictException=99} | final.status=SOLD | final.version=1 | final.price=950000
+        [race-evidence] dutch-100-buyers | successes=1 | failures={409 DutchPurchaseConflictException=99} | final.status=SOLD | final.version=1 | final.price=950000
+PASSED  PostgresEnvironmentTest > suite runs against PostgreSQL 18 and records the effective isolation level()
+        [race-evidence] environment | server_version=18.7 | spring_transaction_isolation=read committed | database=kronyka_test | databaseMinusApplicationClock=-2.185050ms
+PASSED  SettlementWorkerCrashTest > a worker killed mid-settlement rolls back and the next worker settles once() :: repetition 1 of 3
+PASSED  SettlementWorkerCrashTest > a worker killed mid-settlement rolls back and the next worker settles once() :: repetition 2 of 3
+PASSED  SettlementWorkerCrashTest > a worker killed mid-settlement rolls back and the next worker settles once() :: repetition 3 of 3
+        [race-evidence] worker-killed-mid-settlement | backendState=idle in transaction | terminated=t | crashedWorker=FAIL(unmapped TransactionSystemException: FATAL: terminating connection due to administrator command) | statusAfterCrash=COMMIT | writesAfterCrash=0 | survivor.settled=1 | survivor.errors=0 | recoveryRun=72.097ms | victim=SETTLED/true/150000 | writesPerAuction=1+1
+        [race-evidence] worker-killed-mid-settlement | backendState=idle in transaction | terminated=t | crashedWorker=FAIL(unmapped TransactionSystemException: FATAL: terminating connection due to administrator command) | statusAfterCrash=COMMIT | writesAfterCrash=0 | survivor.settled=1 | survivor.errors=0 | recoveryRun=29.835400ms | victim=SETTLED/true/150000 | writesPerAuction=1+1
+        [race-evidence] worker-killed-mid-settlement | backendState=idle in transaction | terminated=t | crashedWorker=FAIL(unmapped TransactionSystemException: FATAL: terminating connection due to administrator command) | statusAfterCrash=COMMIT | writesAfterCrash=0 | survivor.settled=1 | survivor.errors=0 | recoveryRun=33.135600ms | victim=SETTLED/true/150000 | writesPerAuction=1+1
+PASSED  SettlementWorkerRaceTest > three scheduler instances settle every due auction exactly once() :: repetition 1 of 3
+PASSED  SettlementWorkerRaceTest > three scheduler instances settle every due auction exactly once() :: repetition 2 of 3
+PASSED  SettlementWorkerRaceTest > three scheduler instances settle every due auction exactly once() :: repetition 3 of 3
+PASSED  SettlementWorkerRaceTest > repeating a settlement or settling too early writes nothing()
+        [race-evidence] three-scheduler-instances | auctions=20 | settled=20 | alreadySettledNoOps=40 | errors=0 | writesPerAuction={1=20}
+        [race-evidence] three-scheduler-instances | auctions=20 | settled=20 | alreadySettledNoOps=40 | errors=0 | writesPerAuction={1=20}
+        [race-evidence] three-scheduler-instances | auctions=20 | settled=20 | alreadySettledNoOps=40 | errors=0 | writesPerAuction={1=20}
+        [race-evidence] settlement-no-ops | first=Settled(result=SettlementResult(winnerId=01a26b86-92d8-70b3-aaa8-81d67e55d2c0, auctionId=01a26b86-92de-73a1-bce4-574337fc719f, finalPrice=100000, secondBidderId=null), lag=10m 0.016129s) | repeat=AlreadySettled(result=SettlementResult(winnerId=01a26b86-92d8-70b3-aaa8-81d67e55d2c0, auctionId=01a26b86-92de-73a1-bce4-574337fc719f, finalPrice=100000, secondBidderId=null)) | early=NotDue(auctionId=01a26b86-92e6-77ec-a3a1-d67c09ac17bc, revealEndTime=2026-12-12T18:41:51.258678Z)
+PASSED  UncommittedWriteRaceTest > settlement runs after the deadline while an in-window reveal is written but not committed() :: repetition 1 of 3
+PASSED  UncommittedWriteRaceTest > settlement runs after the deadline while an in-window reveal is written but not committed() :: repetition 2 of 3
+PASSED  UncommittedWriteRaceTest > settlement runs after the deadline while an in-window reveal is written but not committed() :: repetition 3 of 3
+PASSED  UncommittedWriteRaceTest > commit runs while a cancel is written but not committed() :: repetition 1 of 3
+PASSED  UncommittedWriteRaceTest > commit runs while a cancel is written but not committed() :: repetition 2 of 3
+PASSED  UncommittedWriteRaceTest > commit runs while a cancel is written but not committed() :: repetition 3 of 3
+PASSED  UncommittedWriteRaceTest > reveal of the old commitment runs while a recommit is written but not committed() :: repetition 1 of 3
+PASSED  UncommittedWriteRaceTest > reveal of the old commitment runs while a recommit is written but not committed() :: repetition 2 of 3
+PASSED  UncommittedWriteRaceTest > reveal of the old commitment runs while a recommit is written but not committed() :: repetition 3 of 3
+PASSED  UncommittedWriteRaceTest > cancel runs while a commitment is written but not committed() :: repetition 1 of 3
+PASSED  UncommittedWriteRaceTest > cancel runs while a commitment is written but not committed() :: repetition 2 of 3
+PASSED  UncommittedWriteRaceTest > cancel runs while a commitment is written but not committed() :: repetition 3 of 3
+        [race-evidence] settle-during-uncommitted-reveal | reveal=OK(bid=01a26b86-9362-756e-96cc-7419ff842280, revealed=true, createdAt=2026-12-12T18:01:51.394328Z) | settle=OK(Settled(result=SettlementResult(winnerId=01a26b86-934d-7007-9aea-08fe560118b6, auctionId=01a26b86-9354-7706-a1e4-1fb3fbfeba77, finalPrice=150000, secondBidderId=01a26b86-9349-7334-8ce4-2fd703010eaa), lag=3.224423s)) | settleWaited=true | final.status=SETTLED | final.winnerIsLateRevealer=true | lateBid.revealed=true
+        [race-evidence] settle-during-uncommitted-reveal | reveal=OK(bid=01a26b86-a631-75bd-a739-356d4c38f871, revealed=true, createdAt=2026-12-12T18:01:56.209966Z) | settle=OK(Settled(result=SettlementResult(winnerId=01a26b86-a61b-73d8-9452-f9f82dca205e, auctionId=01a26b86-a625-75c6-8565-d336b57d0cf5, finalPrice=150000, secondBidderId=01a26b86-a618-742d-bd1e-8c12ed97e33b), lag=3.253290s)) | settleWaited=true | final.status=SETTLED | final.winnerIsLateRevealer=true | lateBid.revealed=true
+        [race-evidence] settle-during-uncommitted-reveal | reveal=OK(bid=01a26b86-b8f7-71e1-b49d-fab819941740, revealed=true, createdAt=2026-12-12T18:02:01.015739Z) | settle=OK(Settled(result=SettlementResult(winnerId=01a26b86-b8da-7555-8e39-524f2a93f7ef, auctionId=01a26b86-b8e5-7690-908e-1ce9d4b75727, finalPrice=150000, secondBidderId=01a26b86-b8d7-72e2-a9a7-952354b39568), lag=3.217886s)) | settleWaited=true | final.status=SETTLED | final.winnerIsLateRevealer=true | lateBid.revealed=true
+        [race-evidence] commit-during-uncommitted-cancel | cancel=OK(status=CANCELLED, version=0) | commit=FAIL(400 InvalidAuctionStateException: Auction is cancelled) | commitWaited=true | final.status=CANCELLED | final.bids=0
+        [race-evidence] commit-during-uncommitted-cancel | cancel=OK(status=CANCELLED, version=0) | commit=FAIL(400 InvalidAuctionStateException: Auction is cancelled) | commitWaited=true | final.status=CANCELLED | final.bids=0
+        [race-evidence] commit-during-uncommitted-cancel | cancel=OK(status=CANCELLED, version=0) | commit=FAIL(400 InvalidAuctionStateException: Auction is cancelled) | commitWaited=true | final.status=CANCELLED | final.bids=0
+        [race-evidence] reveal-during-uncommitted-recommit | recommit=OK(bid=01a26b86-efad-768e-881e-5d179fa627ad, revealed=false, createdAt=2026-12-12T18:02:15.021794Z) | reveal=FAIL(400 RevealMismatchException: null) | revealWaited=true | final.revealed=false | final.hashIsNewCommitment=true
+        [race-evidence] reveal-during-uncommitted-recommit | recommit=OK(bid=01a26b87-0248-7529-a712-cebccae9cafa, revealed=false, createdAt=2026-12-12T18:02:19.784286Z) | reveal=FAIL(400 RevealMismatchException: null) | revealWaited=true | final.revealed=false | final.hashIsNewCommitment=true
+        [race-evidence] reveal-during-uncommitted-recommit | recommit=OK(bid=01a26b87-14fb-7258-a7d0-5fa8bd582136, revealed=false, createdAt=2026-12-12T18:02:24.571658Z) | reveal=FAIL(400 RevealMismatchException: null) | revealWaited=true | final.revealed=false | final.hashIsNewCommitment=true
+        [race-evidence] cancel-during-uncommitted-commit | commit=OK(bid=01a26b87-27a5-76cd-83b6-4e3fe6f91c59, revealed=false, createdAt=2026-12-12T18:32:29.349682Z) | cancel=FAIL(409 AuctionCancellationException: null) | cancelWaited=true | final.status=COMMIT | final.bids=1
+        [race-evidence] cancel-during-uncommitted-commit | commit=OK(bid=01a26b87-33b2-751f-a107-63f5a5530397, revealed=false, createdAt=2026-12-12T18:32:32.435426Z) | cancel=FAIL(409 AuctionCancellationException: null) | cancelWaited=true | final.status=COMMIT | final.bids=1
+        [race-evidence] cancel-during-uncommitted-commit | commit=OK(bid=01a26b87-3fd6-76ea-ac41-8c7e287ccebc, revealed=false, createdAt=2026-12-12T18:32:35.540674Z) | cancel=FAIL(409 AuctionCancellationException: null) | cancelWaited=true | final.status=COMMIT | final.bids=1
+PASSED  VickreyCancelSettlementRaceTest > settlement lands while cancel is paused() :: repetition 1 of 3
+PASSED  VickreyCancelSettlementRaceTest > settlement lands while cancel is paused() :: repetition 2 of 3
+PASSED  VickreyCancelSettlementRaceTest > settlement lands while cancel is paused() :: repetition 3 of 3
+PASSED  VickreyCancelSettlementRaceTest > cancel lands while settlement is paused() :: repetition 1 of 3
+PASSED  VickreyCancelSettlementRaceTest > cancel lands while settlement is paused() :: repetition 2 of 3
+PASSED  VickreyCancelSettlementRaceTest > cancel lands while settlement is paused() :: repetition 3 of 3
+        [race-evidence] settle-during-cancel | cancel=OK(status=CANCELLED, version=0) | settle=OK(AlreadyCancelled(auctionId=01a26b87-4be8-71d0-9a5b-0ac715b8c94e)) | secondWaited=true | final.status=CANCELLED | terminalWrites=[CANCELLED]
+        [race-evidence] settle-during-cancel | cancel=OK(status=CANCELLED, version=0) | settle=OK(AlreadyCancelled(auctionId=01a26b87-5821-7468-ad59-4bcb2a8a9ce7)) | secondWaited=true | final.status=CANCELLED | terminalWrites=[CANCELLED]
+        [race-evidence] settle-during-cancel | cancel=OK(status=CANCELLED, version=0) | settle=OK(AlreadyCancelled(auctionId=01a26b87-6416-76f4-af4b-1149bba2c78c)) | secondWaited=true | final.status=CANCELLED | terminalWrites=[CANCELLED]
+        [race-evidence] cancel-during-settle | cancel=FAIL(400 InvalidAuctionStateException: Auction canceled or settled) | settle=OK(Settled(result=SettlementResult(winnerId=null, auctionId=01a26b87-7003-7779-a26d-9681e7fbe9df, finalPrice=null, secondBidderId=null), lag=10m 0.011829s)) | secondWaited=true | final.status=SETTLED | terminalWrites=[SETTLED]
+        [race-evidence] cancel-during-settle | cancel=FAIL(400 InvalidAuctionStateException: Auction canceled or settled) | settle=OK(Settled(result=SettlementResult(winnerId=null, auctionId=01a26b87-7bfd-7746-8407-c1f7741b05ac, finalPrice=null, secondBidderId=null), lag=10m 0.011856s)) | secondWaited=true | final.status=SETTLED | terminalWrites=[SETTLED]
+        [race-evidence] cancel-during-settle | cancel=FAIL(400 InvalidAuctionStateException: Auction canceled or settled) | settle=OK(Settled(result=SettlementResult(winnerId=null, auctionId=01a26b87-8806-72c1-a44e-6081fd48e16a, finalPrice=null, secondBidderId=null), lag=10m 0.012029s)) | secondWaited=true | final.status=SETTLED | terminalWrites=[SETTLED]
+PASSED  VickreyCommitCancelRaceTest > cancel lands while commit is between its phase check and its write() :: repetition 1 of 3
+PASSED  VickreyCommitCancelRaceTest > cancel lands while commit is between its phase check and its write() :: repetition 2 of 3
+PASSED  VickreyCommitCancelRaceTest > cancel lands while commit is between its phase check and its write() :: repetition 3 of 3
+PASSED  VickreyCommitCancelRaceTest > commit lands while cancel is between its commitment count and its write() :: repetition 1 of 3
+PASSED  VickreyCommitCancelRaceTest > commit lands while cancel is between its commitment count and its write() :: repetition 2 of 3
+PASSED  VickreyCommitCancelRaceTest > commit lands while cancel is between its commitment count and its write() :: repetition 3 of 3
+        [race-evidence] cancel-during-commit | commit=OK(bid=01a26b87-a078-7144-903e-3ba3bf2c4cb8, revealed=false, createdAt=2026-12-12T18:33:00.220546Z) | cancel=FAIL(409 AuctionCancellationException: null) | cancelWaited=true | final.status=COMMIT | final.bids=1
+        [race-evidence] cancel-during-commit | commit=OK(bid=01a26b87-ad65-7328-b057-75d16223d365, revealed=false, createdAt=2026-12-12T18:33:03.589778Z) | cancel=FAIL(409 AuctionCancellationException: null) | cancelWaited=true | final.status=COMMIT | final.bids=1
+        [race-evidence] cancel-during-commit | commit=OK(bid=01a26b87-b97c-734f-879b-9d403a7d263b, revealed=false, createdAt=2026-12-12T18:33:06.681903Z) | cancel=FAIL(409 AuctionCancellationException: null) | cancelWaited=true | final.status=COMMIT | final.bids=1
+        [race-evidence] commit-during-cancel | cancel=OK(status=CANCELLED, version=0) | commit=FAIL(400 InvalidAuctionStateException: Auction is cancelled) | commitWaited=true | final.status=CANCELLED | final.bids=0
+        [race-evidence] commit-during-cancel | cancel=OK(status=CANCELLED, version=0) | commit=FAIL(400 InvalidAuctionStateException: Auction is cancelled) | commitWaited=true | final.status=CANCELLED | final.bids=0
+        [race-evidence] commit-during-cancel | cancel=OK(status=CANCELLED, version=0) | commit=FAIL(400 InvalidAuctionStateException: Auction is cancelled) | commitWaited=true | final.status=CANCELLED | final.bids=0
+PASSED  VickreyConcurrentCommitTest > a recommit keeps the original bid id and creation time and replaces the commitment()
+PASSED  VickreyConcurrentCommitTest > two first commitments by one bidder report the persisted bid() :: repetition 1 of 3
+PASSED  VickreyConcurrentCommitTest > two first commitments by one bidder report the persisted bid() :: repetition 2 of 3
+PASSED  VickreyConcurrentCommitTest > two first commitments by one bidder report the persisted bid() :: repetition 3 of 3
+        [race-evidence] two-first-commits | commitA=OK(bid=01a26b87-de5f-710d-8c08-91b75427b046, revealed=false, createdAt=2026-12-12T18:33:16.125809Z) | commitB=OK(bid=01a26b87-de5f-710d-8c08-91b75427b046, revealed=false, createdAt=2026-12-12T18:33:16.125809Z) | commitBWaited=false | persisted=[id=01a26b87-de5f-710d-8c08-91b75427b046, createdAt=2026-12-12T18:33:16.125809Z]
+        [race-evidence] two-first-commits | commitA=OK(bid=01a26b87-deb6-7761-a8a3-efa5f32f079a, revealed=false, createdAt=2026-12-12T18:33:16.212874Z) | commitB=OK(bid=01a26b87-deb6-7761-a8a3-efa5f32f079a, revealed=false, createdAt=2026-12-12T18:33:16.212874Z) | commitBWaited=false | persisted=[id=01a26b87-deb6-7761-a8a3-efa5f32f079a, createdAt=2026-12-12T18:33:16.212874Z]
+        [race-evidence] two-first-commits | commitA=OK(bid=01a26b87-df06-761c-a8a1-7b0822d97006, revealed=false, createdAt=2026-12-12T18:33:16.293064Z) | commitB=OK(bid=01a26b87-df06-761c-a8a1-7b0822d97006, revealed=false, createdAt=2026-12-12T18:33:16.293064Z) | commitBWaited=false | persisted=[id=01a26b87-df06-761c-a8a1-7b0822d97006, createdAt=2026-12-12T18:33:16.293064Z]
+PASSED  VickreyFirstCommitRevealRaceTest > reveal lands while a first commitment that passed the deadline check is paused before its write() :: repetition 1 of 3
+PASSED  VickreyFirstCommitRevealRaceTest > reveal lands while a first commitment that passed the deadline check is paused before its write() :: repetition 2 of 3
+PASSED  VickreyFirstCommitRevealRaceTest > reveal lands while a first commitment that passed the deadline check is paused before its write() :: repetition 3 of 3
+        [race-evidence] first-commit-vs-reveal | lateCommit=FAIL(400 InvalidAuctionStateException: Not in commit phase) | earlyCommit=OK(bid=01a26b87-df60-721f-8160-c17ebb248ed8, revealed=false, createdAt=2026-12-12T18:33:16.382278Z) | reveal=OK(bid=01a26b87-df60-721f-8160-c17ebb248ed8, revealed=true, createdAt=2026-12-12T18:33:16.382278Z) | revealWaited=false | rows=1 | final.revealed=true | final.actualBid=1000000 | final.hashIsEarlyCommitment=true
+        [race-evidence] first-commit-vs-reveal | lateCommit=FAIL(400 InvalidAuctionStateException: Not in commit phase) | earlyCommit=OK(bid=01a26b87-e668-70ce-be7f-7821ddf46d75, revealed=false, createdAt=2026-12-12T18:33:18.182821Z) | reveal=OK(bid=01a26b87-e668-70ce-be7f-7821ddf46d75, revealed=true, createdAt=2026-12-12T18:33:18.182821Z) | revealWaited=false | rows=1 | final.revealed=true | final.actualBid=1000000 | final.hashIsEarlyCommitment=true
+        [race-evidence] first-commit-vs-reveal | lateCommit=FAIL(400 InvalidAuctionStateException: Not in commit phase) | earlyCommit=OK(bid=01a26b87-ed83-77db-b800-19c1e213c75c, revealed=false, createdAt=2026-12-12T18:33:20.002511Z) | reveal=OK(bid=01a26b87-ed83-77db-b800-19c1e213c75c, revealed=true, createdAt=2026-12-12T18:33:20.002511Z) | revealWaited=false | rows=1 | final.revealed=true | final.actualBid=1000000 | final.hashIsEarlyCommitment=true
+PASSED  VickreyRecommitRevealRaceTest > reveal lands while a recommit that started before the deadline is paused() :: repetition 1 of 3
+PASSED  VickreyRecommitRevealRaceTest > reveal lands while a recommit that started before the deadline is paused() :: repetition 2 of 3
+PASSED  VickreyRecommitRevealRaceTest > reveal lands while a recommit that started before the deadline is paused() :: repetition 3 of 3
+        [race-evidence] recommit-vs-reveal | recommit=FAIL(400 InvalidAuctionStateException: Not in commit phase) | reveal=OK(bid=01a26b87-f489-76b8-9d3a-d5933750a58a, revealed=true, createdAt=2026-12-12T18:03:21.801641Z) | revealWaited=true | final.revealed=true | final.actualBid=200000 | final.hashMatchesOldCommitment=true
+        [race-evidence] recommit-vs-reveal | recommit=FAIL(400 InvalidAuctionStateException: Not in commit phase) | reveal=OK(bid=01a26b88-0729-742d-8325-d0a9129b03d4, revealed=true, createdAt=2026-12-12T18:03:26.569059Z) | revealWaited=true | final.revealed=true | final.actualBid=200000 | final.hashMatchesOldCommitment=true
+        [race-evidence] recommit-vs-reveal | recommit=FAIL(400 InvalidAuctionStateException: Not in commit phase) | reveal=OK(bid=01a26b88-19c6-716f-a7a9-806bbbc1be27, revealed=true, createdAt=2026-12-12T18:03:31.334936Z) | revealWaited=true | final.revealed=true | final.actualBid=200000 | final.hashMatchesOldCommitment=true
+PASSED  VickreyRevealSettlementRaceTest > settlement runs while an in-window reveal is paused() :: repetition 1 of 3
+PASSED  VickreyRevealSettlementRaceTest > settlement runs while an in-window reveal is paused() :: repetition 2 of 3
+PASSED  VickreyRevealSettlementRaceTest > settlement runs while an in-window reveal is paused() :: repetition 3 of 3
+        [race-evidence] reveal-vs-settlement | reveal=FAIL(400 InvalidAuctionStateException: Not on reveal phase) | settle=OK(Settled(result=SettlementResult(winnerId=01a26b88-2c6e-76df-b054-539ff0bbc810, auctionId=01a26b88-2c74-741b-9215-b001c4da791f, finalPrice=100000, secondBidderId=null), lag=3.225302s)) | settleWaited=true | final.status=SETTLED | final.winnerIsLateRevealer=false | final.price=100000 | lateBid.revealed=false
+        [race-evidence] reveal-vs-settlement | reveal=FAIL(400 InvalidAuctionStateException: Not on reveal phase) | settle=OK(Settled(result=SettlementResult(winnerId=01a26b88-3f34-76b2-be8e-68106858d7fb, auctionId=01a26b88-3f3c-73b1-90f6-05e38f09ef55, finalPrice=100000, secondBidderId=null), lag=3.242722s)) | settleWaited=true | final.status=SETTLED | final.winnerIsLateRevealer=false | final.price=100000 | lateBid.revealed=false
+        [race-evidence] reveal-vs-settlement | reveal=FAIL(400 InvalidAuctionStateException: Not on reveal phase) | settle=OK(Settled(result=SettlementResult(winnerId=01a26b88-5212-762e-85ea-899b05a92d5e, auctionId=01a26b88-5218-71f0-9bba-bf958ac86774, finalPrice=100000, secondBidderId=null), lag=3.228975s)) | settleWaited=true | final.status=SETTLED | final.winnerIsLateRevealer=false | final.price=100000 | lateBid.revealed=false
