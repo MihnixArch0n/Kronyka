@@ -39,6 +39,7 @@ internal class BCryptBulkhead(
 
     private fun <T> admitted(metrics: OperationMetrics, work: () -> T): T {
         val arrival = System.nanoTime()
+        metrics.waiting.incrementAndGet()
         val acquired = try {
             permits.tryAcquire(timeoutNanos, TimeUnit.NANOSECONDS)
         } catch (_: InterruptedException) {
@@ -46,6 +47,8 @@ internal class BCryptBulkhead(
             metrics.wait.record(System.nanoTime() - arrival, TimeUnit.NANOSECONDS)
             metrics.interrupted.increment()
             throw AuthCapacityExhausted()
+        } finally {
+            metrics.waiting.decrementAndGet()
         }
         val start = System.nanoTime()
         if (!acquired) {
@@ -67,12 +70,14 @@ internal class BCryptBulkhead(
 
     private class OperationMetrics(registry: MeterRegistry, op: String) {
         val active = AtomicInteger()
+        val waiting = AtomicInteger()
         val wait = registry.timer("kronyka.auth.bcrypt.wait", "operation", op)
         val execution = registry.timer("kronyka.auth.bcrypt.execution", "operation", op)
         val timeout = registry.counter("kronyka.auth.bcrypt.rejected", "operation", op, "reason", "timeout")
         val interrupted = registry.counter("kronyka.auth.bcrypt.rejected", "operation", op, "reason", "interrupted")
 
         init {
+            registry.gauge("kronyka.auth.bcrypt.waiting", io.micrometer.core.instrument.Tags.of("operation", op), waiting)
             registry.gauge("kronyka.auth.bcrypt.active", io.micrometer.core.instrument.Tags.of("operation", op), active)
         }
     }

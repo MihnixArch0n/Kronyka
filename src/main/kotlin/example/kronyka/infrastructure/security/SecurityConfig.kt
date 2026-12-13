@@ -40,7 +40,9 @@ class SecurityConfig {
     fun securityFilterChain(
         http: HttpSecurity,
         tokenProvider: JwtTokenProvider,
-        objectMapper: ObjectMapper
+        objectMapper: ObjectMapper,
+        policy: ObjectProvider<AdmissionPolicy>,
+        limiter: ObjectProvider<Limiter>
     ): SecurityFilterChain {
         val entryPoint = AuthenticationEntryPoint { _, response, _ ->
             response.status = ErrorCode.UNAUTHENTICATED.httpStatus.value()
@@ -49,13 +51,20 @@ class SecurityConfig {
             response.writer.write(objectMapper.writeValueAsString(ApiResponse.error<Unit>(ErrorCode.UNAUTHENTICATED)))
         }
 
+        val admission = policy.ifAvailable?.let { AdmissionFilter(it, limiter.getObject(), objectMapper) }
+        val invalidToken = AuthenticationEntryPoint { request, response, failure ->
+            // Invalid tokens never select a user bucket or enter a controller.
+            if (admission == null || admission.admit(request, response, null)) {
+                entryPoint.commence(request, response, failure)
+            }
+        }
         http
             // Bearer tokens are sent explicitly in headers, not in browser cookies.
             .csrf { it.disable() }
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .requestCache { it.disable() }
             .exceptionHandling { it.authenticationEntryPoint(entryPoint) }
-            .addFilterBefore(JwtAuthFilter(tokenProvider, entryPoint), UsernamePasswordAuthenticationFilter::class.java)
+            .addFilterBefore(JwtAuthFilter(tokenProvider, invalidToken), UsernamePasswordAuthenticationFilter::class.java)
             .authorizeHttpRequests {
                 it.requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login").permitAll()
                 it.requestMatchers(HttpMethod.GET, "/api/auctions", "/api/auctions/{id}", "/api/auctions/{id}/price").permitAll()
@@ -72,6 +81,7 @@ class SecurityConfig {
                 it.anyRequest().authenticated()
             }
 
+        if (admission != null) http.addFilterAfter(admission, JwtAuthFilter::class.java)
         return http.build()
     }
 }

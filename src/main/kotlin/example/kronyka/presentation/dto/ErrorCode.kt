@@ -17,6 +17,8 @@ enum class ErrorCode(
     BAD_REQUEST(1007, "Invalid request argument", HttpStatus.BAD_REQUEST),
     DATA_INTEGRITY_VIOLATION(1008, "Data integrity violation", HttpStatus.CONFLICT),
     AUTH_CAPACITY_EXHAUSTED(1009, "Authentication capacity exhausted", HttpStatus.SERVICE_UNAVAILABLE),
+    RATE_LIMITED(1010, "Rate limit exceeded", HttpStatus.TOO_MANY_REQUESTS),
+    ADMISSION_UNAVAILABLE(1011, "Request admission unavailable", HttpStatus.SERVICE_UNAVAILABLE),
     AUCTION_NOT_FOUND(2001, "Auction not found", HttpStatus.NOT_FOUND),
     AUCTION_ALREADY_SOLD(2002, "Auction already sold", HttpStatus.CONFLICT),
     REVEAL_MISMATCH(2003, "Blind commitment hash mismatch", HttpStatus.BAD_REQUEST),
