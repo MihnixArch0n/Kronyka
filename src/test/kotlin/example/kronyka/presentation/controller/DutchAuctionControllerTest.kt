@@ -37,6 +37,7 @@ import kotlin.uuid.Uuid
 )
 @AutoConfigureMockMvc(addFilters = true)
 @Import(
+    example.kronyka.application.AuctionReads::class,
     GlobalExceptionHandler::class,
     WebConfig::class,
     SecurityConfig::class

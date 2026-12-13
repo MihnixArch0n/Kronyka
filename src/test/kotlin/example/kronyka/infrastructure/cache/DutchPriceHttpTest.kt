@@ -4,10 +4,15 @@ import example.kronyka.domain.model.AuctionStatus
 import example.kronyka.domain.model.DutchAuction
 import example.kronyka.domain.model.VickreyAuction
 import example.kronyka.domain.repository.AuctionRepository
+import example.kronyka.infrastructure.persistence.tables.AuctionTable
 import example.kronyka.infrastructure.persistence.tables.UserTable
 import io.kotest.matchers.shouldBe
 import io.micrometer.core.instrument.MeterRegistry
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.springframework.beans.factory.annotation.Autowired
@@ -19,15 +24,41 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
-import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import kotlin.math.ceil
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.uuid.Uuid
 
 @AutoConfigureMockMvc
-@Transactional
 abstract class DutchPriceHttpContract {
+    @Autowired private lateinit var transactionManager: PlatformTransactionManager
+    private val seller = Uuid.random()
+    private val tx by lazy { TransactionTemplate(transactionManager) }
+
+    // Requests must see committed fixtures. An enclosing transaction bypasses Redis by design.
+    @BeforeEach
+    fun createSeller() {
+        tx.executeWithoutResult {
+            UserTable.insert {
+                it[id] = seller
+                it[username] = seller.toString()
+                it[passwordHash] = "test"
+                it[fullName] = "Seller"
+                it[createdAt] = Clock.System.now()
+            }
+        }
+    }
+
+    @AfterEach
+    fun removeFixtures() {
+        tx.executeWithoutResult {
+            AuctionTable.deleteWhere { sellerId eq seller }
+            UserTable.deleteWhere { id eq seller }
+        }
+    }
+
     @Autowired private lateinit var mvc: MockMvc
     @Autowired private lateinit var auctions: AuctionRepository
     @Autowired private lateinit var metrics: MeterRegistry
@@ -37,15 +68,7 @@ abstract class DutchPriceHttpContract {
 
     @Test
     fun `public price contract matches for every terminal state and both error types`() {
-        val seller = Uuid.random()
         val now = Clock.System.now()
-        UserTable.insert {
-            it[id] = seller
-            it[username] = seller.toString()
-            it[passwordHash] = "test"
-            it[fullName] = "Seller"
-            it[createdAt] = now
-        }
         for (state in listOf(AuctionStatus.ACTIVE, AuctionStatus.SOLD, AuctionStatus.CANCELLED, AuctionStatus.EXPIRED)) {
             val auction = DutchAuction(id = Uuid.random(), sellerId = seller, title = "Test",
                 status = state, startTime = now - 2.hours, endTime = if (state == AuctionStatus.EXPIRED) now - 1.hours else now + 1.hours,
@@ -75,15 +98,7 @@ abstract class DutchPriceHttpContract {
     @Test
     @EnabledIfEnvironmentVariable(named = "C02_MEASURE", matches = "true")
     fun `record matched local GET latency and database loads`() {
-        val seller = Uuid.random()
         val now = Clock.System.now()
-        UserTable.insert {
-            it[id] = seller
-            it[username] = seller.toString()
-            it[passwordHash] = "test"
-            it[fullName] = "Seller"
-            it[createdAt] = now
-        }
         val ids = List(128) {
             val id = Uuid.random()
             auctions.save(DutchAuction(id = id, sellerId = seller, title = "Sample", status = AuctionStatus.ACTIVE,

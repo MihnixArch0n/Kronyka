@@ -173,6 +173,11 @@ interface AuctionApi {
                         ]
                     )
                 ]
+            ),
+            SwaggerApiResponse(
+                responseCode = "503",
+                description = "Auction detail read capacity exhausted (2014)",
+                content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiResponse::class))]
             )
         ]
     )

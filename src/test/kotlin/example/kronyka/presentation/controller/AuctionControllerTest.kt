@@ -2,6 +2,8 @@ package example.kronyka.presentation.controller
 
 import example.kronyka.domain.service.DutchAuctionService
 import example.kronyka.application.DutchPriceReader
+import example.kronyka.application.DetailReadBusy
+import example.kronyka.application.PriceReadBusy
 import com.ninjasquad.springmockk.MockkBean
 import example.kronyka.domain.model.*
 import example.kronyka.domain.service.AuctionService
@@ -44,7 +46,8 @@ import kotlin.uuid.Uuid
 )
 @AutoConfigureMockMvc(addFilters = true)
 @AutoConfigureRestTestClient
-@Import(GlobalExceptionHandler::class, WebConfig::class, SecurityConfig::class, JwtTokenProvider::class)
+@Import(GlobalExceptionHandler::class, WebConfig::class, SecurityConfig::class, JwtTokenProvider::class,
+    example.kronyka.application.AuctionReads::class)
 class AuctionControllerTest {
     @MockkBean
     private lateinit var priceReader: DutchPriceReader
@@ -982,9 +985,20 @@ class AuctionControllerTest {
         }
     }
 
-    @org.junit.jupiter.api.Disabled(
-        "Legacy Dutch tests use X-User-Id; replaced by JWT-based DutchAuctionControllerTest"
-    )
+    @Test
+    fun `exhausted price and detail loaders have distinct 503 codes`() {
+        val id = Uuid.generateV7()
+        every { priceReader.price(id) } throws PriceReadBusy()
+        every { auctionService.getAuction(id) } throws DetailReadBusy()
+        for ((suffix, code) in listOf("/price" to 2013, "" to 2014)) {
+            val response = restTestClient.get().uri("/api/auctions/$id$suffix").exchange()
+                .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
+                .expectBody<ApiResponse<Unit>>().returnResult().responseBody.shouldNotBeNull()
+            response.code shouldBe code
+            response.result.shouldBeNull()
+        }
+    }
+
     @Nested
     @DisplayName("Dutch Auction API Tests")
     inner class DutchAuctionTests {

@@ -54,7 +54,19 @@ class DutchPriceCacheTest {
     }
 
     @Test
-    fun `a hot key shares one load and spare database capacity is bounded`() {
+    fun `a hot key shares one load and spare database capacity is bounded`() = verifyBoundedLoads(store)
+
+    @Test
+    fun `an outage still coalesces hot reads and protects the database`() {
+        val unavailable = object : TermsStore {
+            override fun read(id: Uuid): DutchTerms = throw CacheReadUnavailable(java.net.ConnectException())
+            override fun write(id: Uuid, terms: DutchTerms) = error("Do not retry an unavailable cache")
+        }
+        verifyBoundedLoads(unavailable)
+        registry.get("kronyka.dutch.price.cache").tag("event", "fallback_db_load").counter().count() shouldBe 1.0
+    }
+
+    private fun verifyBoundedLoads(store: TermsStore) {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
         val joined = CountDownLatch(1)
@@ -98,9 +110,17 @@ class DutchPriceCacheTest {
         java.net.ServerSocket(0, 16, java.net.InetAddress.getLoopbackAddress()).use { silentServer ->
             val settings = DutchCacheSettings(port = silentServer.localPort, timeoutMillis = 50)
             DutchCacheConfig().dutchRedisClient(settings).use { redis ->
-                val reader = DutchPriceCache(RedisTermsStore(redis, settings, registry),
+                val remote = RedisTermsStore(redis, settings, registry)
+                val reader = DutchPriceCache(remote,
                     { terms.copy(startPrice = 0, floorPrice = 0) }, DutchPriceCalculator(), registry, 1, 1, 200) { start }
                 reader.price(id) shouldBe 0L
+                registry.find("kronyka.dutch.price.cache").tag("event", "write_error").counter() shouldBe null
+                // Also cover an ordinary miss followed by a Redis failure during population.
+                val failOnWrite = object : TermsStore by remote {
+                    override fun read(id: Uuid): DutchTerms? = null
+                }
+                DutchPriceCache(failOnWrite, { terms }, DutchPriceCalculator(), registry, 1, 1, 200) { start }
+                    .price(id) shouldBe terms.startPrice
                 for (event in listOf("read_error", "write_error", "fallback_db_load")) {
                     registry.get("kronyka.dutch.price.cache").tag("event", event).counter().count() shouldBe 1.0
                 }

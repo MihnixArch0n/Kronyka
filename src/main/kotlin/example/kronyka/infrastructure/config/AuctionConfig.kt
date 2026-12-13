@@ -5,6 +5,8 @@ import example.kronyka.domain.repository.VickreyBidRepository
 import example.kronyka.domain.service.AuctionService
 import example.kronyka.domain.service.VickreyAuctionService
 import example.kronyka.application.DutchPriceReader
+import example.kronyka.application.AuctionReads
+import example.kronyka.application.TerminalAuctionCache
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import io.micrometer.core.instrument.MeterRegistry
 import org.springframework.context.annotation.Bean
@@ -15,6 +17,11 @@ import example.kronyka.infrastructure.time.DatabaseClock
 
 @Configuration
 class AuctionConfig {
+    @Bean
+    fun auctionReads(auctions: AuctionService, vickrey: VickreyAuctionService,
+                     prices: DutchPriceReader, terminal: TerminalAuctionCache?) =
+        AuctionReads(auctions, vickrey, prices, terminal)
+
     @Bean
     @ConditionalOnProperty(prefix = "kronyka.cache.dutch-price", name = ["enabled"], havingValue = "false", matchIfMissing = true)
     fun directPriceReader(service: DutchAuctionService, metrics: MeterRegistry): DutchPriceReader {

@@ -100,7 +100,8 @@ internal class DutchPriceCache(
                 fallback = true
                 null
             }
-            val terms = rechecked ?: readDatabase(id, fallback).also { store.write(id, it) }
+            // A timed-out backend cannot help this load. Avoid another timeout while holding a DB slot.
+            val terms = rechecked ?: readDatabase(id, fallback).also { if (!fallback) store.write(id, it) }
             flight.result.complete(terms)
             return terms
         } catch (failure: Throwable) {
