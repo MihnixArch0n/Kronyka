@@ -38,6 +38,7 @@ The code follows Clean Architecture with dependencies pointing inward:
 
 ```
 src/main/kotlin/example/kronyka/
+├── application/             # Read ports, cache boundary and capacity errors
 ├── domain/                  # 1. CORE DOMAIN (Pure Kotlin, NO framework imports)
 │   ├── model/               #    Entities (Auction, Bid, User)
 │   ├── repository/          #    Repository interfaces (pure Kotlin)
@@ -60,15 +61,17 @@ src/main/kotlin/example/kronyka/
 
 ---
 
-## 3. Known Issues for Phase 2
+## 3. Phase 2 integration
 
-The Phase 1 service focuses on functional correctness and deliberately leaves these areas for Phase 2 teams to improve:
+The [local V3 deployment](docs/phase2/03-scalability/HANDOFF.md) runs two JVMs behind Nginx, two settlement workers, one PostgreSQL database and separate private Redis services for cache and admission. The base application runs without Redis. Set a deployment signing key before starting it.
 
-1. **Direct Database Reads**: Every request for listings or current Dutch prices hits PostgreSQL directly. There is no cache (like Redis) yet.
-2. **Client Polling**: Clients have to call the API repeatedly to track price drops instead of receiving push updates via WebSockets or Server-Sent Events.
-3. **High Contention on "Buy Now"**: Dutch auctions check `version` on purchase. When many people buy in the same second, only one succeeds and the rest get `409 Conflict`.
-4. **Single-Node Settlement Worker**: The Vickrey settlement loop runs inside the application via `@Scheduled` without distributed locks (like ShedLock or Redis). Running multiple instances will cause overlapping scans.
-5. **No Rate Limiting**: There is no rate limiter or circuit breaker yet, so large traffic spikes can exhaust the database connection pool.
+* Dutch polling uses immutable pricing terms and the original formula at request time. Live auction details, commitment counts and lists read PostgreSQL. Terminal detail caching is opt-in.
+* Transactional use cases coordinate purchases, commitments, reveals and settlement in PostgreSQL. A losing purchase returns 409. Only committed changes reach the B06 consumer.
+* Redis token buckets protect login, registration, reads and writes. A per-process BCrypt semaphore limits authentication CPU. Quota rejection returns 429 with `Retry-After`. Dependency and local capacity failures return 503.
+
+See the [architecture and stage summary](docs/phase2/FINAL_REPORT.md), [local checks and measurements](docs/phase2/03-scalability/RESULTS.md) and [deployment guide](docs/DEPLOYMENT.md). A fixed-machine V3 benchmark and a release tag are pending.
+
+The local Gradle suite passed 328 tests in each cache mode, including 83 PostgreSQL executions. Across three matched two-node repetitions, cache-only reduced median auction SELECTs from 982 to 262 and read P95 from 5.25 to 4.68 ms. With shared admission and BCrypt isolation enabled, read P95 was 5.97 ms. The [local comparison](docs/phase2/03-scalability/COMPARISON.md) uses four Dutch auctions and a separate login stream.
 
 ---
 
@@ -84,6 +87,7 @@ The project includes a multi-stage `Containerfile` that uses Java 25 AOT Cache t
 
 ```bash
 # Build and run PostgreSQL + the application
+export JWT_SECRET="$(openssl rand -hex 32)"  # Store securely and reuse across replicas.
 docker compose up --build -d
 
 # Check application logs
@@ -101,7 +105,7 @@ docker compose ps
 docker compose up -d postgres
 
 # 2. Run the application (requires JDK 25 installed)
-./gradlew bootRun
+./gradlew bootRun --args='--spring.profiles.active=dev'
 
 # 3. Run all tests
 ./gradlew test

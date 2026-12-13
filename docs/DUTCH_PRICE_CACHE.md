@@ -1,10 +1,16 @@
 # Dutch price read cache
 
+For V3 use the [integrated handoff](phase2/03-scalability/HANDOFF.md) and
+[B06 matrix](phase2/adr/ADR-005-cache-aside.md). The standalone settings and
+historical measurements below cover price parameters only. V3 also supports
+optional committed SOLD and SETTLED projections. Reads in an enclosing transaction
+bypass Redis. A Redis read failure skips the cache write on that request.
+
 The public price endpoint shares five immutable price parameters across readers. Each GET computes the price for its own request time. Details, status, bid counts, lists, purchases and settlement still read their authoritative data. The default build runs with caching disabled and needs no Redis connection.
 
 ## Run and compare
 
-Start the local app, PostgreSQL and Redis with `docker compose -f compose.yaml -f compose.redis.yaml up -d --build`. The overlay enables the cache and keeps Redis on the Compose network. For a direct-read comparison run the same image with the base Compose configuration and the same seed. Set `DUTCH_PRICE_NAMESPACE` to a unique environment and seed identifier before starting the overlay. Change it when restoring a data set that may reuse auction IDs. Traffic protection can be configured independently once C04 is integrated.
+Supply [deployment secrets](DEPLOYMENT.md) and start the local app, PostgreSQL and Redis with `docker compose -f compose.yaml -f compose.redis.yaml up -d --build`. The overlay enables the cache and keeps Redis on the Compose network. For a direct-read comparison run the same image with the base Compose configuration and the same seed. Set `DUTCH_PRICE_NAMESPACE` to a unique environment and seed identifier before starting the overlay. Change it when restoring a data set that may reuse auction IDs.
 
 All properties below are under `kronyka.cache.dutch-price`.
 

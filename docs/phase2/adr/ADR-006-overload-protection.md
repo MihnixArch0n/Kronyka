@@ -1,0 +1,84 @@
+# ADR-006 · Admission and authentication isolation
+
+Implemented locally for two V2 replicas. Rates are provisional for release.
+
+## Context and decision
+
+Login CPU spikes can delay otherwise independent auction reads. A token bucket bounds
+arrival rate and allows a short burst. A semaphore bounds concurrent BCrypt operations
+per JVM. Enable them independently so that measurements can separate the effects.
+Use `compose.admission.yaml` for single-node development or `compose.v3.yaml`
+after the scale overlay. Both Redis services stay private. Protect the network from untrusted clients.
+
+| Route | System burst / tokens per second | Individual burst / tokens per second |
+|---|---|---|
+| Login | Shared auth 30 / 15 | IP 10 / 3 |
+| Registration | Shared auth 30 / 15 | IP 3 / 1 |
+| Anonymous GET | Shared read 500 / 250 | IP 30 / 15 |
+| Authenticated GET | Shared read 500 / 250 | User 60 / 30 |
+| Ordinary writes | Shared write 100 / 50 and ordinary 60 / 30 | User 12 / 6 |
+| Commit, reveal, Dutch purchase | Shared write 100 / 50 | User 12 / 6 |
+
+The ordinary ceiling reserves global capacity for deadline operations. Every replica
+must share the admission backend, namespace and configuration. Keys have one Redis
+hash tag per environment. One Lua invocation uses Redis time, fixed-point balances,
+all-or-none debits on quota rejection and expiry after a full refill (at most one hour).
+An idle or restarted store starts full. Dedicated no-eviction Redis avoids cache pressure
+resetting quotas. Local buckets would multiply capacity across replicas. Redis adds a
+round trip and a dependency. Validate pooled connections before debiting. Avoid retries
+on ambiguous timeouts. The application may reject a request whose debit succeeded.
+Compose restarts each Redis process on exit unless explicitly stopped. This
+restores service with empty state. No standby takes over during the outage.
+
+## Operation
+
+Set `KRONYKA_ADMISSION_ENABLED=true`, `KRONYKA_ADMISSION_HOST`, port and namespace.
+Override both fields of a quota together, for example
+`KRONYKA_ADMISSION_LOGIN_BURST=10` and `KRONYKA_ADMISSION_LOGIN_PERSECOND=3`.
+Defaults live in AdmissionSettings. Connection, socket and pool waits default to
+100 ms each. Track `kronyka.admission` by group and result, plus BCrypt wait,
+rejections, auction goodput, P95/P99 and dropped iterations.
+
+Leave server forwarded-header handling disabled. Configure exact proxy IPs via
+`kronyka.admission.trusted-proxies` only when they overwrite or append the observed
+peer to X-Forwarded-For. Walk from the trusted socket peer right to left until the
+first untrusted address. Ignore other forwarding headers. Missing or ambiguous input
+falls back to the peer. By default only the direct peer counts. Shared NAT may
+penalize multiple clients. IP digests are pseudonymous and expire with the bucket.
+
+Admission runs after centralized JWT verification and before BCrypt. Invalid tokens
+never select a user bucket. Invalid GET credentials consume anonymous capacity before
+a 401 if admitted. Unverified writes remain unauthorized. Non-API routes including
+health, info and documentation bypass buckets and retain existing access rules.
+Protect operational routes separately at the edge. Keep one random deployment signing
+key across replicas as described in [deployment](../../DEPLOYMENT.md).
+
+| Outcome | Response |
+|---|---|
+| Quota exhausted | HTTP 429, code 1010, Retry-After rounded up in seconds |
+| Admission Redis unavailable | HTTP 503, code 1011, fail closed for metered requests |
+| BCrypt capacity exhausted | HTTP 503, code 1009, strength unchanged |
+
+A cache outage alone still allows bounded PostgreSQL reads. Admission failure trades
+availability for a predictable ceiling. Disable admission only with external protection
+or in controlled benchmarks. The V3 proxy overwrites forwarding headers, preserves
+the socket address and passes application 503 responses without retry. It can
+retry GET and HEAD on a different instance after transport failure, 502 or 504.
+It sends each write at most once, including DELETE and PUT. Only its
+configured address is trusted. Keep the network private and terminate TLS at the edge.
+
+Compose maps `V3_<GROUP>_BURST` and `V3_<GROUP>_RATE` to the table above. Group
+names are AUTH, LOGIN, REGISTER, READ, ANONYMOUS, AUTHENTICATED, WRITE, ORDINARY
+and WRITER. All clients behind a single NAT can exhaust one IP bucket. The V1
+50 reads/s experiment and P2's database saturation at high concurrency inform
+the read ceiling. The smaller write budget reserves 20 of the 50 tokens/s for
+deadline operations when ordinary writes saturate. It does not guarantee scheduling
+for any individual bidder. The global auth rate is 15/s, below the 22/s pilot
+that dropped work locally. A single source gets 3 logins/s after its burst.
+Use one permit per one-CPU JVM, four virtual-thread carriers and a 100 ms wait.
+The permits cover BCrypt only. No JDBC transaction surrounds the wait.
+These settings are starting values for the measured local topology. Keep monitoring
+per-operation wait, waiting, active, execution, rejected and per-group admission counters.
+No JWT parsing shortcut was introduced.
+
+See [BCrypt settings](../../BCRYPT_BULKHEAD.md) and [verification](../03-scalability/QA.md).
