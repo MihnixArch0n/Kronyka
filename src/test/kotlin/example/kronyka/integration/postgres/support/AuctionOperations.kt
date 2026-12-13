@@ -22,9 +22,10 @@ import kotlin.uuid.Uuid
 
 /**
  * Pause points inside one operation. Each hook runs on the operation's own thread, right after the named
- * repository call returns:
+ * repository call returns, except [beforeBidWrite], which runs right before a bid write is sent:
  *
  * - after a read: the row is already locked if the call locks it;
+ * - before a bid write: every check of the operation (deadline included) has already passed;
  * - after a write: the change is written but not yet committed.
  *
  * The repositories are shared Spring beans, so [AuctionOperations] binds its hooks to the calling thread
@@ -36,6 +37,7 @@ class RepositoryHooks {
     @Volatile var afterCommitmentCount: () -> Unit = {}
     @Volatile var afterRevealedBidsRead: () -> Unit = {}
     @Volatile var afterAuctionWrite: () -> Unit = {}
+    @Volatile var beforeBidWrite: () -> Unit = {}
     @Volatile var afterBidWrite: () -> Unit = {}
 
     companion object {
@@ -102,7 +104,11 @@ class HookedVickreyBidRepository(private val delegate: VickreyBidRepository) : V
     override fun findByAuctionIdAndBidderIdForUpdate(auctionId: Uuid, bidderId: Uuid): VickreyBid? =
         delegate.findByAuctionIdAndBidderIdForUpdate(auctionId, bidderId).also { hook { afterBidRead } }
 
-    override fun upsert(bid: VickreyBid) = delegate.upsert(bid).also { hook { afterBidWrite } }
+    override fun upsert(bid: VickreyBid) {
+        hook { beforeBidWrite }
+        delegate.upsert(bid)
+        hook { afterBidWrite }
+    }
 
     override fun findAllRevealedBidsByAuctionId(auctionId: Uuid): List<VickreyBid> =
         delegate.findAllRevealedBidsByAuctionId(auctionId).also { hook { afterRevealedBidsRead } }
