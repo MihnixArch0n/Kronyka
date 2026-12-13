@@ -3,6 +3,7 @@ package example.kronyka.domain.service
 import example.kronyka.domain.model.*
 import example.kronyka.domain.repository.FakeAuctionRepository
 import example.kronyka.domain.repository.FakeVickreyBidRepository
+import example.kronyka.domain.repository.VickreyBidRepository
 import io.kotest.assertions.assertSoftly
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
@@ -470,6 +471,45 @@ class VickreyAuctionServiceSpec : BehaviorSpec({
                 }
 
                 bidRepo.countCommitmentsByAuctionId(activeAuction.id) shouldBe 1L
+            }
+        }
+
+        When("another commitment of the same bidder creates the bid row after a first commitment read none") {
+            Then("the first commitment should fail with ConcurrentFirstCommitmentException so that it is retried") {
+                val now = Clock.System.now()
+                val activeAuction = createVickreyAuction(
+                    reservePrice = 100_000L,
+                    startTime = now - 1.hours,
+                    commitEndTime = now + 1.hours,
+                    revealEndTime = now + 2.hours,
+                    endTime = now + 3.hours
+                )
+                auctionRepo.save(activeAuction)
+                val bidderId = Uuid.generateV7()
+                val otherCommitment = VickreyBid(
+                    id = Uuid.generateV7(),
+                    auctionId = activeAuction.id,
+                    bidderId = bidderId,
+                    blindHash = computeSha256("150000_other"),
+                    lockupDeposit = 150_000L,
+                    createdAt = now
+                )
+                // The other commitment's row appears right after this commitment's locking read found none.
+                val racingBids = object : VickreyBidRepository by bidRepo {
+                    override fun findByAuctionIdAndBidderIdForUpdate(auctionId: Uuid, bidderId: Uuid): VickreyBid? =
+                        bidRepo.findByAuctionIdAndBidderIdForUpdate(auctionId, bidderId)
+                            .also { if (it == null) bidRepo.upsert(otherCommitment) }
+                }
+                val racingService = VickreyAuctionService(auctionRepo, racingBids)
+
+                shouldThrow<ConcurrentFirstCommitmentException> {
+                    racingService.commitBid(
+                        auctionId = activeAuction.id,
+                        bidderId = bidderId,
+                        blindHash = computeSha256("200000_late"),
+                        lockupDeposit = 200_000L
+                    )
+                }
             }
         }
     }
