@@ -3,6 +3,7 @@ package example.kronyka.infrastructure.transaction
 import example.kronyka.domain.event.AuctionChange
 import example.kronyka.domain.event.AuctionChangeType
 import example.kronyka.domain.model.Auction
+import example.kronyka.domain.model.ConcurrentFirstCommitmentException
 import example.kronyka.domain.model.DutchAuction
 import example.kronyka.domain.model.SettlementAttempt
 import example.kronyka.domain.model.VickreyAuction
@@ -19,10 +20,12 @@ import kotlin.uuid.Uuid
  * Transactional adapter for [AuctionUseCases] (B02).
  *
  * Every call runs as exactly one transaction through an explicit [TransactionOperations] (no proxy, so
- * no self-invocation pitfalls), whether it comes from HTTP or from the settlement scheduler. All
- * repository calls made by the domain services join that transaction, because the Exposed Spring
- * transaction manager is the only transaction manager and repositories use the default propagation.
- * The change is announced only after commit.
+ * no self-invocation pitfalls), whether it comes from HTTP or from the settlement scheduler. The only
+ * exception is a first commitment that another commitment of the same bidder overtook
+ * ([ConcurrentFirstCommitmentException]): that transaction is rolled back and the commitment runs once more
+ * in a new one. All repository calls made by the domain services join the current transaction, because
+ * the Exposed Spring transaction manager is the only transaction manager and repositories use the default
+ * propagation. The change is announced only after commit.
  *
  * Wired in `AuctionUseCaseConfig`; `AuctionController` and `VickreySettlementScheduler` call it for every
  * write. Inside the transaction the domain services take the per-auction row locks and judge deadlines
@@ -73,10 +76,21 @@ class TransactionalAuctionUseCases(
         change = { AuctionChange(it.id, AuctionChangeType.AUCTION_CANCELLED) },
     )
 
-    override fun commitBid(auctionId: Uuid, bidderId: Uuid, blindHash: String, lockupDeposit: Long): VickreyBid = write(
-        operation = { vickreyAuctionService.commitBid(auctionId, bidderId, blindHash, lockupDeposit) },
-        change = { AuctionChange(it.auctionId, AuctionChangeType.BID_COMMITTED) },
-    )
+    override fun commitBid(auctionId: Uuid, bidderId: Uuid, blindHash: String, lockupDeposit: Long): VickreyBid {
+        val commit = {
+            write(
+                operation = { vickreyAuctionService.commitBid(auctionId, bidderId, blindHash, lockupDeposit) },
+                change = { AuctionChange(it.auctionId, AuctionChangeType.BID_COMMITTED) },
+            )
+        }
+        return try {
+            commit()
+        } catch (_: ConcurrentFirstCommitmentException) {
+            // That attempt was rolled back. The bid row exists now, so the retry locks it and judges the deadline
+            // again; it cannot raise this exception a second time.
+            commit()
+        }
+    }
 
     override fun revealBid(auctionId: Uuid, bidderId: Uuid, actualBid: Long, secretSalt: String): VickreyBid = write(
         operation = { vickreyAuctionService.revealBid(auctionId, bidderId, actualBid, secretSalt) },

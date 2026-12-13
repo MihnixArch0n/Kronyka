@@ -64,6 +64,8 @@ fun calculateSettlement(
  * boundary). Commit and reveal hold the auction with a shared lock, then lock the bidder's bid row;
  * settlement holds the auction with an exclusive lock. The deadline is read from [deadlineClock] only
  * after the locks are held, so an operation that waited on a lock past the deadline is rejected.
+ * A first commitment has no bid row to lock: if another commitment creates the row meanwhile, [commitBid]
+ * throws [ConcurrentFirstCommitmentException] and the transactional boundary runs it once more.
  * Production passes the database clock, which also gives every application node the same time.
  */
 class VickreyAuctionService(
@@ -143,11 +145,15 @@ class VickreyAuctionService(
                 createdAt = currentTime
             )
         bidRepository.upsert(bid)
-        // A concurrent first commitment by the same bidder may have created the row first; the upsert then
-        // kept that row's id and creation time, so report what is actually stored.
-        return checkNotNull(bidRepository.findByAuctionIdAndBidderId(auctionId, bidderId)) {
+        val stored = checkNotNull(bidRepository.findByAuctionIdAndBidderId(auctionId, bidderId)) {
             "Bid of bidder $bidderId on auction $auctionId is missing right after it was written"
         }
+        // A first commitment finds no row, so its row lock locks nothing. Another commitment of this bidder may
+        // have created the row since, and that row may even have been revealed after the deadline. The upsert
+        // then wrote over it (keeping its id), so the ids differ. Fail to roll the write back; the caller runs
+        // the commitment again, which locks the stored row and judges the deadline again.
+        if (stored.id != bid.id) throw ConcurrentFirstCommitmentException()
+        return stored
     }
 
     fun revealBid(auctionId: Uuid,

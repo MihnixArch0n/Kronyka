@@ -14,7 +14,9 @@ class FakeVickreyBidRepository : VickreyBidRepository {
         findByAuctionIdAndBidderId(auctionId, bidderId)
 
     override fun upsert(bid: VickreyBid) {
-        bids[bid.auctionId to bid.bidderId] = bid
+        val key = bid.auctionId to bid.bidderId
+        // Like the real upsert: a row that already exists keeps its id and creation time.
+        bids[key] = bids[key]?.let { stored -> bid.copy(id = stored.id, createdAt = stored.createdAt) } ?: bid
     }
 
     override fun findAllRevealedBidsByAuctionId(auctionId: Uuid): List<VickreyBid> {
