@@ -52,5 +52,5 @@ class AuctionConfig {
         auctionRepository: AuctionRepository,
         dutchPriceCalculator: DutchPriceCalculator
     ): DutchAuctionService =
-        DutchAuctionService(auctionRepository, dutchPriceCalculator)
+        DutchAuctionService(auctionRepository, dutchPriceCalculator, DatabaseClock())
 }

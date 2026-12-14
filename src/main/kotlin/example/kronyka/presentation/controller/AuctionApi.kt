@@ -604,7 +604,9 @@ interface AuctionApi {
 
     @Operation(
         summary = "[Dutch Engine] Buy a Dutch auction at current price",
-        description = "Executes an immediate purchase of an active Dutch auction at its calculated current price, locking the sale via optimistic versioning. Returns HTTP 409 Conflict if another buyer wins the purchase first.",
+        description = "The database time after acquiring the auction row lock determines both eligibility and price. " +
+            "A purchase processed at or after the deadline returns HTTP 400. An already sold auction or a version " +
+            "conflict with a concurrent purchase or cancellation returns HTTP 409.",
         security = [SecurityRequirement(name = "BearerAuth")]
     )
     @ApiResponses(
