@@ -1,6 +1,9 @@
-# V3 local verification and measurements
+# V3 verification and measurements
 
-All results in this file concern local integration on December 13, 2026 in Vietnam.
+The [December 14 Kaggle baseline](evidence/kaggle-2026-12-14-pre-fix/RESULTS.md)
+records the first full V3 run before workload corrections. V3 acceptance remains open.
+
+The measurements below concern local integration on December 13, 2026 in Vietnam.
 The [handoff](HANDOFF.md) gives the run commands.
 
 ## Post-review local checks
