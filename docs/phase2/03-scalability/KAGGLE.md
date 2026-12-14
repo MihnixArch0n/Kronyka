@@ -1,0 +1,148 @@
+# C06 on a private Kaggle CPU session
+
+## Inputs
+
+Use JDK 25, the Gradle wrapper, Git and Python 3.12 or newer on the build host. Run from
+the repository root. A local build can add `--offline` when the Gradle dependencies are cached.
+
+```sh
+python src/test/k6/profile/package_kaggle.py
+python -m unittest discover -s src/test/k6/profile
+```
+
+The packager exports only the build inputs of each exact commit to a temporary directory.
+It builds four Spring Boot jars, then packages the jars and a list of allowed benchmark
+scripts, SQL and gateway configuration. It records SHA-256 digests in `inputs.json`.
+The tooling digest identifies the script snapshot independently of the V3 application
+commit. Keep the dataset and CPU notebook private. Upload only
+`build/kaggle-v3/revision2/kronyka-v3.bundle` to a **new private dataset** for the next run.
+Leave the original dataset and running notebooks unchanged. Keep API credentials on the local host.
+
+## Notebook
+
+Use one x86-64 CPU notebook with Internet access for the pinned tool downloads.
+Attach the private dataset. Set `expected` to the hash printed by the packager.
+Run this with `suite = "quick"` for a rehearsal and `suite = "full"` for the comparison.
+The full list includes the two additional login-only control modes.
+
+```python
+import hashlib, os, pathlib, subprocess, tarfile, tempfile
+
+expected = "REPLACE_WITH_THE_PRINTED_SHA256"
+suite = "quick"
+bundle, = pathlib.Path("/kaggle/input").rglob("kronyka-v3.bundle")
+if hashlib.sha256(bundle.read_bytes()).hexdigest() != expected:
+    raise ValueError("Wrong dataset revision")
+versions = ("v0 v1 v2-single v2-dual v3-direct v3-cache v3-limiter v3-bulkhead v3-final"
+            if suite == "full" else "v3-final")
+with tempfile.TemporaryDirectory() as tmp:
+    with tarfile.open(bundle, "r:gz") as archive:
+        archive.extractall(tmp, filter="data")
+    subprocess.run(["bash", "src/test/k6/run_kaggle_v3.sh"], cwd=tmp, check=True,
+                   env=dict(os.environ, BENCHMARK_SUITE=suite, BENCHMARK_VERSIONS=versions))
+```
+
+The notebook runs local processes with loopback listeners. The load stays in the
+notebook. PostgreSQL gets a fresh disposable cluster, the baseline schema for V0
+and the V1 pagination index for later applications. The runner uses native Temurin,
+k6, PostgreSQL and Nginx from the V2 bootstrap, and builds Redis 7.4.2 from a
+checksum-verified release. Redis cache and admission have separate processes with
+64 MiB limits and distinct eviction policies. Only modes using those features start
+the associated stores. Only the runner's own Redis process IDs pass the reset guard.
+The SQL seed reuses auction IDs, so resets clear disposable state between runs.
+
+## Comparison
+
+| Mode | Application | JVMs | Dutch price cache | Limiter | BCrypt bulkhead |
+|---|---|---:|---|---|---|
+| v0 | `12b4314` | 1 | off | off | off |
+| v1 | `64f0d0a` | 1 | off | off | off |
+| v2-single | `a7175bb` | 1 | off | off | off |
+| v2-dual | `a7175bb` | 2 | off | off | off |
+| v3-direct | `164342b` | 2 | off | off | off |
+| v3-cache | `164342b` | 2 | on | off | off |
+| v3-limiter | `164342b` | 2 | on | on | off |
+| v3-bulkhead | `164342b` | 2 | on | off | on |
+| v3-final | `164342b` | 2 | on | on | on |
+
+V3-direct includes the Dutch post-lock deadline fix. Compare it with V3-cache to
+isolate caching. All dual modes share the same local adaptation of the V3 gateway
+with no write retries. They share the same total Java heap ceiling and pool size
+as the single modes. Each JVM runs settlement. The terminal detail cache remains
+off per deployment defaults. The V2 commit includes subsequent fixes to the code
+measured in the older B06 notebook.
+
+Protocol 2 runs 106 workload/version pairs per full round. Version order rotates over three
+rounds. V0 uses the historical smoke and read-heavy points. The 11 B06 scenarios
+remain on V1, both V2 configurations and the three main V3 configurations, with
+revised user pacing and fixtures. Compare modes **within the same protocol**.
+Every dual configuration starts with the two login probes in the same order.
+Only those two probes run on the limiter-only and bulkhead-only controls.
+The normal load window uses a 30 s
+warm-up and 60 s measurement. Functional races and the Vickrey backlog use their
+own timings. The 60-auction Vickrey backlog allows 60 s for each bid phase and
+120 s for settlement.
+
+| Workload | Offered traffic | Interpretation |
+|---|---|---|
+| read-heavy | 50 reads/s, one anonymous IP | Deliberate quota pressure above the 15/s IP budget |
+| read-clients | 50 reads/s, 20 accounts | Same read stream with verified identities |
+| mixed-clients | 30 operations/s, 30 accounts | 70% reads and 30% writes |
+| write-clients | 15 operations/s, 20 accounts | Includes additional prerequisite and verification requests |
+| mixed-vus and write-heavy-vus | At most one operation per user per second | Initial starts spread over one second, then response time and backoff affect offered load |
+| mixed-spike and mixed-arrival | 500 peak users or 100 operations/s | Explicit overload probes, including a 1 s ramp up and 15 s ramp down for the spike |
+| price-cold and price-hot | 10 reads/s, identical ordered IDs | Prime both streams including the boundary request, then clear only the cold cache |
+| login-spike and login-stress | 20 or 40 logins/s plus 10 independent price reads/s | A 12 s drain after the main window, then 2 logins/s for 10 s |
+
+Distinct clients authenticate with seeded accounts before warm-up. Tokens are private
+temporary inputs. Vickrey writes use fresh fixture slots, with separate participants
+per backlog auction. An accepted purchase or cancellation is counted independently
+of its verification GET. Failed verification still invalidates the comparison.
+Closed-loop clients respect valid Retry-After values. Open-loop traffic keeps its
+scheduled rate. No writes are retried. Only the protected login load accepts
+429/1010 with a positive integer Retry-After or 503/1009 with the bulkhead enabled.
+Recovery requires successful logins. Keep every rejection in the report. A run with
+no 503/1009 does not demonstrate bulkhead saturation.
+
+After the timed workloads, test the disposable cache and admission stores independently.
+Probe eight concurrent reads after expiration, during timeouts, after disconnect
+and after recovery. Cache fallback must return the correct price. Admission failure
+must return 503/1011. Only the cache store has an expiration test.
+
+## Evidence
+
+The runner prints each workload and its exit code and writes per-run evidence
+under a fresh directory in `/kaggle/working`. `runs.tsv` records finished attempts.
+There is no automatic continuation across sessions. An abrupt platform shutdown
+can lose unpublished files. Never merge partial results into another run.
+Keep both C06 archives in the private notebook output. The smaller archive follows
+B06 with `session.txt`, `apps.tsv`, `runs.tsv`, `resources.tsv`, `locks/`, console logs,
+`endpoint-latency.csv`, `run-counters.txt`, per-run manifests, k6 summaries and SQL
+statistics. It also holds accepted latency, rejection codes, process-specific Actuator
+snapshots, Redis statistics and recovery probes. The second archive contains each
+run's `raw.json.gz`. Extract the two archives into the same fresh directory to
+recompute the CSV files and the text report.
+
+```sh
+python src/test/k6/profile/summary.py --c06 "$RESULTS" "$RESULTS"/r[0-9]*-*/ \
+  > "$RESULTS/endpoint-latency.csv" 2> "$RESULTS/run-counters.txt"
+python src/test/k6/profile/compare_versions.py "$RESULTS" > "$RESULTS/c06-kaggle-benchmark.txt"
+python src/test/k6/profile/check_c06.py "$RESULTS"
+```
+
+For the summary command supply only directories containing raw samples. Exit 99
+records a threshold breach. Count those separately from execution failures and
+report 429, 503, other errors and dropped iterations. A clean artifact audit
+alone does not establish runtime correctness. The report excludes failed warm-ups,
+threshold breaches and dropped iterations from aggregate comparisons. Require three
+valid rounds. Use validated responses per scheduled work second for endpoint goodput.
+This counts completions from the offered cohort including the graceful drain.
+Never use the k6 summary rate across login and recovery as auction goodput.
+Client settlement lag includes sequential polling. `settled.csv` measures the
+database update in an AFTER trigger before commit, not transaction visibility.
+Resource samples cover the measured k6 invocation including setup, drain and recovery
+where applicable. They omit seed and warm-up. CPU deltas for short-lived processes
+are approximate. PostgreSQL RSS can count shared pages repeatedly. Cgroup memory
+is sampled total usage and can include other processes. Do not sum it with RSS.
+The local Docker rehearsal validates the harness only. Use the pinned Linux tools
+and compare the recorded CPU and memory limits before publishing Kaggle numbers.
