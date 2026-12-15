@@ -16,6 +16,27 @@ import summary
 
 
 class KaggleRunnerTest(unittest.TestCase):
+    def test_admission_unavailable_is_not_an_expected_rate_limit(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "k6.log").write_text("")
+            metrics = {k: {"count": 2} for k in ("api_requests", "http_reqs", "rate_limited")}
+            manifest = {"limiter": "true"}
+            for phase, n in (("before", 10), ("after", 11)):
+                node = {"kronyka.admission?tag=result:limited": {"COUNT": n},
+                        "kronyka.admission?tag=result:unavailable": {"COUNT": 4}}
+                (root / f"actuator-{phase}.json").write_text(json.dumps({"a": node, "b": node}))
+            self.assertEqual(check_c06.sample_issues(root, manifest, metrics), [])
+            after = root / "actuator-after.json"
+            data = json.loads(after.read_text())
+            data["b"]["kronyka.admission?tag=result:unavailable"]["COUNT"] += 1
+            data["b"]["kronyka.admission.failure?tag=reason:deadline"] = {"COUNT": 1}
+            after.write_text(json.dumps(data))
+            delta = check_c06.admission_delta(root)
+            self.assertEqual((delta["limited"], delta["unavailable"], delta["deadline"]), (2, 1, 1))
+            self.assertEqual(check_c06.sample_issues(root, manifest, metrics),
+                             ["admission unavailable during timed workload"])
+
     def test_price_diagnostics_distinguish_timeout_events_from_rejections(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -35,9 +35,28 @@ restores service with empty state. No standby takes over during the outage.
 Set `KRONYKA_ADMISSION_ENABLED=true`, `KRONYKA_ADMISSION_HOST`, port and namespace.
 Override both fields of a quota together, for example
 `KRONYKA_ADMISSION_LOGIN_BURST=10` and `KRONYKA_ADMISSION_LOGIN_PERSECOND=3`.
-Defaults live in AdmissionSettings. Connection, socket and pool waits default to
-100 ms each. Track `kronyka.admission` by group and result, plus BCrypt wait,
-rejections, auction goodput, P95/P99 and dropped iterations.
+Defaults live in AdmissionSettings. Each replica has eight platform workers and
+eight pooled connections (`connections`). A worker immediately drains up to
+`batch-size` (64) decisions from a bounded queue (`queue-capacity` 1024).
+One connection validation covers the pipeline. Every request retains its own
+atomic Lua operation and ordered reply. There is no timer to fill the batch.
+The queue bounds memory and workers bound concurrent Redis I/O even on overload.
+
+The default `timeout-millis` is 400 ms per socket, connection or pool wait.
+`decision-timeout-millis` bounds the caller's total wait at 1200 ms, including
+queueing and validation. Skip expired work before dispatch and before writing
+each command. A queued cancellation does not cancel other callers' commands.
+Once sent, a debit can succeed despite an HTTP timeout. Never replay an
+ambiguous batch. A Redis command error affects only the corresponding reply.
+Queue exhaustion, timeout and transport failures fail closed with 503/1011.
+Only a confirmed quota refusal returns 429/1010 and Retry-After.
+
+Track `kronyka.admission` by group and result, `kronyka.admission.failure`
+by reason, queue depth and wait, pipeline size and duration, BCrypt wait,
+auction goodput, P95/P99 and dropped iterations. Failure reasons are diagnostics
+for queue and backend events. Count HTTP outcomes with the decision counter.
+The k6 audit checks 429 separately and flags unavailable decisions during
+timed traffic. The dedicated Redis outage probes still require 503/1011.
 
 Leave server forwarded-header handling disabled. Configure exact proxy IPs via
 `kronyka.admission.trusted-proxies` only when they overwrite or append the observed

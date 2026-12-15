@@ -30,20 +30,39 @@ class RedisAdmission(settings: AdmissionSettings, private val meters: MeterRegis
         .hostAndPort(settings.host, settings.port)
         .clientConfig(DefaultJedisClientConfig.builder().timeoutMillis(settings.timeoutMillis).build())
         .poolConfig(GenericObjectPoolConfig<Connection>().apply {
+            maxTotal = settings.connections
+            maxIdle = settings.connections
             // Discard sockets from an earlier Redis process before executing a non-idempotent debit.
             testOnBorrow = true
             setMaxWait(Duration.ofMillis(settings.timeoutMillis.toLong()))
         }).build()
 
-    override fun acquire(budgets: List<Budget>): Admission {
-        val keys = budgets.map { prefix + it.key }
-        val args = budgets.flatMap { listOf(it.quota.burst.toString(), it.quota.perSecond.toString()) }
-        val decision = try {
-            val wait = client.eval(script, keys, args) as Long
-            if (wait == 0L) Admission.Allowed else Admission.Limited((wait + 999) / 1000)
-        } catch (_: JedisException) {
-            Admission.Unavailable
+    private val dispatcher = AdmissionDispatcher(settings, meters) { batch ->
+        client.pipelined().use { pipeline ->
+            val replies = batch.map { request ->
+                // Socket validation may have consumed the remaining request budget.
+                if (!request.pending()) return@map null
+                val budgets = request.budgets
+                val keys = budgets.map { prefix + it.key }
+                val args = budgets.flatMap { listOf(it.quota.burst.toString(), it.quota.perSecond.toString()) }
+                pipeline.eval(script, keys, args)
+            }
+            pipeline.sync()
+            replies.map { reply ->
+                if (reply == null) return@map Admission.Unavailable
+                try {
+                    val wait = reply.get() as Long
+                    if (wait == 0L) Admission.Allowed else Admission.Limited((wait + 999) / 1000)
+                } catch (_: JedisException) {
+                    meters.counter("kronyka.admission.failure", "reason", "command").increment()
+                    Admission.Unavailable
+                }
+            }
         }
+    }
+
+    override fun acquire(budgets: List<Budget>): Admission {
+        val decision = dispatcher.submit(budgets)
         val result = when (decision) {
             Admission.Allowed -> "allowed"
             Admission.Unavailable -> "unavailable"
@@ -53,7 +72,13 @@ class RedisAdmission(settings: AdmissionSettings, private val meters: MeterRegis
         return decision
     }
 
-    override fun close() = client.close()
+    override fun close() {
+        try {
+            dispatcher.close()
+        } finally {
+            client.close()
+        }
+    }
 }
 
 @Configuration(proxyBeanMethods = false)

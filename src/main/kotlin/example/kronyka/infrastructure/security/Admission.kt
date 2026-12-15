@@ -19,7 +19,11 @@ data class AdmissionSettings(
     val namespace: String = "kronyka-local",
     val host: String = "localhost",
     val port: Int = 6379,
-    val timeoutMillis: Int = 100,
+    val timeoutMillis: Int = 400,
+    val connections: Int = 8,
+    val batchSize: Int = 64,
+    val queueCapacity: Int = 1024,
+    val decisionTimeoutMillis: Long = 1200,
     val trustedProxies: List<String> = emptyList(),
     val auth: Quota = Quota(30, 15),
     val login: Quota = Quota(10, 3),
@@ -34,6 +38,8 @@ data class AdmissionSettings(
     init {
         require(namespace.matches(Regex("[a-zA-Z0-9_-]{1,64}")))
         require(host.isNotBlank() && port in 1..65535 && timeoutMillis in 1..5000)
+        require(connections in 1..64 && batchSize in 1..256 && queueCapacity in 1..8192)
+        require(decisionTimeoutMillis in 1..5000)
         require(ordinary.burst < write.burst && ordinary.perSecond < write.perSecond)
     }
 }

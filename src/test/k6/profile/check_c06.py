@@ -6,7 +6,7 @@ import json
 import hashlib
 from pathlib import Path
 
-from kaggle_v3 import FLAGS, PRICE_EVENTS, PRICE_GAUGES, REJECTION_REASONS, VERSIONS, workloads, matrix
+from kaggle_v3 import ADMISSION_FAILURES, FLAGS, PRICE_EVENTS, PRICE_GAUGES, REJECTION_REASONS, VERSIONS, workloads, matrix
 
 
 def fields(path):
@@ -90,6 +90,26 @@ def check_probes(records, current):
     return errors
 
 
+def admission_delta(directory):
+    def snapshot(phase):
+        data = json.loads((directory / f"actuator-{phase}.json").read_text())
+        if len(data) != 2:
+            raise ValueError("Expected both admission replicas")
+        values = Counter()
+        for node in data.values():
+            for key in ("allowed", "limited", "unavailable"):
+                values[key] += node.get("kronyka.admission?tag=result:" + key, {}).get("COUNT", 0)
+            for key in ADMISSION_FAILURES:
+                values[key] += node.get("kronyka.admission.failure?tag=reason:" + key, {}).get("COUNT", 0)
+            size = node.get("kronyka.admission.pipeline.size", {})
+            values["batches"] += size.get("COUNT", 0)
+            values["sent"] += size.get("TOTAL", 0)
+        return values
+    delta = snapshot("after")
+    delta.subtract(snapshot("before"))
+    return delta
+
+
 def sample_issues(directory, manifest, metrics):
     """Catch interrupted traffic even when k6 only prints a JS error and exits zero."""
     errors = []
@@ -102,6 +122,12 @@ def sample_issues(directory, manifest, metrics):
         errors.append("dropped iterations")
     if count("verification_failed"):
         errors.append("failed verification")
+    if manifest.get("limiter") == "true":
+        decisions = admission_delta(directory)
+        if decisions["unavailable"]:
+            errors.append("admission unavailable during timed workload")
+        if decisions["limited"] != count("rate_limited"):
+            errors.append("HTTP 429 count disagrees with admission limiter")
     log = directory / "k6.log"
     if not log.exists() or any("level=error" in line and "thresholds" not in line
                               for line in log.read_text(encoding="utf8").splitlines()):

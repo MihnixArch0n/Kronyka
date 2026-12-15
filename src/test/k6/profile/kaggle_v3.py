@@ -28,6 +28,8 @@ REJECTION_REASONS = ("flight_limit", "waiter_limit", "db_queue_full", "db_wait_t
 PRICE_EVENTS = ("hit", "miss", "db_load", "fallback_db_load", "rejected", "coalesced", "wait_timeout",
                 "wait_fallback", "read_error", "write_error", "db_query", "batch_join", *REJECTION_REASONS)
 PRICE_GAUGES = ("kronyka.dutch.price.db.active", "kronyka.dutch.price.db.waiting", "kronyka.dutch.price.flights")
+ADMISSION_FAILURES = ("borrow", "socket_timeout", "connect", "pipeline", "command",
+                      "deadline", "queue_full", "closed", "interrupted")
 FLAGS = {
     "v3-direct": (False, False, False),
     "v3-cache": (True, False, False),
@@ -194,6 +196,9 @@ def actuator(state):
     metrics.extend(PRICE_GAUGES)
     metrics.extend("kronyka.dutch.price.cache?tag=event:" + key for key in PRICE_EVENTS)
     metrics.extend("kronyka.admission?tag=result:" + key for key in ("allowed", "limited", "unavailable"))
+    metrics.extend("kronyka.admission.failure?tag=reason:" + key for key in ADMISSION_FAILURES)
+    metrics.extend(("kronyka.admission.queue.depth", "kronyka.admission.queue.wait",
+                    "kronyka.admission.pipeline.size", "kronyka.admission.pipeline.time"))
     for port in state["management"]:
         root = f"http://127.0.0.1:{port}/actuator/metrics"
         names = set(get(root, jwt)["names"])
