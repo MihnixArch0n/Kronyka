@@ -3,6 +3,8 @@ package example.kronyka.infrastructure.cache
 import example.kronyka.application.DutchPriceReader
 import example.kronyka.application.PriceReadBusy
 import example.kronyka.domain.model.DutchAuction
+import example.kronyka.domain.model.AuctionNotFoundException
+import example.kronyka.domain.model.InvalidAuctionStateException
 import example.kronyka.domain.service.DutchPriceCalculator
 import io.micrometer.core.instrument.MeterRegistry
 import kotlinx.serialization.Serializable
@@ -49,6 +51,11 @@ internal class DutchPriceCache(
     maxLoads: Int,
     private val maxWaiters: Int,
     private val waitMillis: Long,
+    private val maxFlights: Int = 32,
+    dbQueueCapacity: Int = 16,
+    private val dbWaitMillis: Long = 200,
+    private val batchWaitMillis: Long = 3000,
+    private val query: DutchTermsQuery? = null,
     private val now: () -> Instant = { Clock.System.now() }
 ) : DutchPriceReader {
     private class Flight {
@@ -56,10 +63,35 @@ internal class DutchPriceCache(
         var waiters = 0
     }
 
-    private val flights = mutableMapOf<Uuid, Flight>()
-    private val slots = Semaphore(maxLoads)
+    private class Rejected(val reason: String) : RuntimeException(null, null, false, false)
 
-    override fun price(id: Uuid): Long {
+    private val flights = mutableMapOf<Uuid, Flight>()
+    private class Batch {
+        val ids = linkedSetOf<Uuid>()
+        val result = CompletableFuture<Map<Uuid, DutchTerms?>>()
+    }
+
+    private val batchLock = Any()
+    private var pending: Batch? = null
+    private val dbSlots = Semaphore(maxLoads, true)
+    private val queue = Semaphore(dbQueueCapacity)
+
+    init {
+        metrics.gauge("kronyka.dutch.price.db.active", dbSlots) { (maxLoads - it.availablePermits()).toDouble() }
+        metrics.gauge("kronyka.dutch.price.db.waiting", queue) { (dbQueueCapacity - it.availablePermits()).toDouble() }
+        metrics.gauge("kronyka.dutch.price.flights", flights) { synchronized(it) { it.size.toDouble() } }
+    }
+
+    override fun price(id: Uuid): Long = try {
+        readPrice(id)
+    } catch (failure: Rejected) {
+        // Count each refused HTTP read once, including followers of a rejected leader.
+        count(failure.reason)
+        count("rejected")
+        throw PriceReadBusy()
+    }
+
+    private fun readPrice(id: Uuid): Long {
         val time = now()
         val cached = try {
             store.read(id)
@@ -82,10 +114,10 @@ internal class DutchPriceCache(
             val existing = flights[id]
             leader = existing == null
             if (existing == null) {
-                if (!slots.tryAcquire()) reject()
+                if (flights.size >= maxFlights) throw Rejected("flight_limit")
                 Flight().also { flights[id] = it }
             } else {
-                if (existing.waiters >= maxWaiters) reject()
+                if (existing.waiters >= maxWaiters) throw Rejected("waiter_limit")
                 existing.waiters++
                 existing
             }
@@ -100,7 +132,7 @@ internal class DutchPriceCache(
                 fallback = true
                 null
             }
-            // A timed-out backend cannot help this load. Avoid another timeout while holding a DB slot.
+            // Keep the flight registered through publication, but release the DB slot before Redis I/O.
             val terms = rechecked ?: readDatabase(id, fallback).also { if (!fallback) store.write(id, it) }
             flight.result.complete(terms)
             return terms
@@ -108,44 +140,120 @@ internal class DutchPriceCache(
             flight.result.completeExceptionally(failure)
             throw failure
         } finally {
-            synchronized(flights) {
-                flights.remove(id)
-                slots.release()
-            }
+            synchronized(flights) { flights.remove(id) }
         }
     }
 
     private fun await(flight: Flight, id: Uuid, cacheUnavailable: Boolean): DutchTerms {
-        count("coalesced")
         try {
-            return flight.result.get(waitMillis, TimeUnit.MILLISECONDS)
+            count("coalesced")
+            return try {
+                flight.result.get(waitMillis, TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                count("wait_timeout")
+                readDatabase(id, cacheUnavailable, flight)
+            }
         } catch (failure: ExecutionException) {
             throw failure.cause ?: failure
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            reject()
-        } catch (_: TimeoutException) {
-            if (!slots.tryAcquire()) reject()
-            try {
-                count("wait_fallback")
-                return readDatabase(id, cacheUnavailable)
-            } finally {
-                slots.release()
-            }
+            throw Rejected("interrupted")
         } finally {
             synchronized(flights) { flight.waiters-- }
         }
     }
 
-    private fun readDatabase(id: Uuid, fallback: Boolean): DutchTerms {
-        if (fallback) count("fallback_db_load")
-        count("db_load")
-        return load(id)
+    // Only distinct flight leaders join. The flight limit bounds the number of IDs.
+    private fun loadBatch(id: Uuid, query: DutchTermsQuery): DutchTerms {
+        val leader: Boolean
+        val batch = synchronized(batchLock) {
+            leader = pending == null
+            val current = pending ?: Batch().also { pending = it }
+            current.ids.add(id)
+            current
+        }
+        val rows = if (leader) {
+            try {
+                acquireDatabaseSlot()
+                val result = try {
+                    query.fetch {
+                        val ids = synchronized(batchLock) {
+                            pending = null
+                            batch.ids.toList()
+                        }
+                        count("db_query")
+                        metrics.counter("kronyka.dutch.price.cache", "event", "db_load").increment(ids.size.toDouble())
+                        ids
+                    }
+                } finally {
+                    dbSlots.release()
+                }
+                batch.result.complete(result)
+                result
+            } catch (failure: Throwable) {
+                synchronized(batchLock) { if (pending === batch) pending = null }
+                batch.result.completeExceptionally(failure)
+                throw failure
+            }
+        } else {
+            count("batch_join")
+            try {
+                batch.result.get(batchWaitMillis, TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                throw Rejected("batch_timeout")
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw Rejected("interrupted")
+            } catch (failure: ExecutionException) {
+                throw failure.cause ?: failure
+            } finally {
+                // A cancelled key must not consume space while the connection is still pending.
+                synchronized(batchLock) { if (pending === batch) batch.ids.remove(id) }
+            }
+        }
+        if (id !in rows) throw AuctionNotFoundException()
+        return rows[id] ?: throw InvalidAuctionStateException("Auction is not a Dutch auction")
     }
 
-    private fun reject(): Nothing {
-        count("rejected")
-        throw PriceReadBusy()
+    private fun readDatabase(id: Uuid, fallback: Boolean, flight: Flight? = null): DutchTerms {
+        if (query != null && flight == null) {
+            if (fallback) count("fallback_db_load")
+            return loadBatch(id, query)
+        }
+        if (flight != null && flight.result.isDone) return flight.result.get()
+        try {
+            acquireDatabaseSlot()
+        } catch (busy: Rejected) {
+            if (busy.reason != "interrupted" && flight != null && flight.result.isDone) return flight.result.get()
+            throw busy
+        }
+        try {
+            // The leader may have completed while this follower was queued.
+            if (flight != null && flight.result.isDone) return flight.result.get()
+            if (flight != null) count("wait_fallback")
+            if (fallback) count("fallback_db_load")
+            count("db_load")
+            count("db_query")
+            return load(id)
+        } finally {
+            dbSlots.release()
+        }
+    }
+
+    private fun acquireDatabaseSlot() {
+        try {
+            // The timed zero-wait overload respects fairness for already queued readers.
+            if (dbSlots.tryAcquire(0, TimeUnit.MILLISECONDS)) return
+            if (!queue.tryAcquire()) throw Rejected("db_queue_full")
+            try {
+                if (!dbSlots.tryAcquire(dbWaitMillis, TimeUnit.MILLISECONDS)) throw Rejected("db_wait_timeout")
+            } finally {
+                queue.release()
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw Rejected("interrupted")
+        }
     }
 
     private fun count(event: String) = metrics.counter("kronyka.dutch.price.cache", "event", event).increment()

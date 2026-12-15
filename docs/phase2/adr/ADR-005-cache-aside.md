@@ -60,14 +60,38 @@ matches, with remaining TTL measured from load start. Duplicates and delayed eve
 can evict again. Lost events require bounded expiry. B06 has no guaranteed monotonic
 revision. The test model uses ten logical ticks only to demonstrate these properties.
 
-On a cold key one local leader rechecks Redis. Bound waiters, wait time and concurrent
-origin loads to protect the pool. Redis failure falls back within the same cap, then
-returns 503/2013 on exhaustion. Monitor cache errors, coalescing, fallback, rejection,
-hit/miss and DB loads. Skip the write after a failed cache read. Each adapter has
-at most half the Hikari pool in concurrent loaders (minimum one, two in the overlay).
+Each adapter limits concurrent database reads to at most half the Hikari pool
+(minimum one, two in the overlay). Previously a cold price key occupied a slot
+during the Redis recheck and publication. Slow Redis operations could therefore
+cause HTTP 503/2013 even when both database slots were idle.
+
+For prices, track up to 32 distinct in-flight keys per JVM through publication.
+Each key admits up to 32 followers, including when all key slots are occupied.
+Only the leader rechecks Redis. Both Redis calls run outside the database limit.
+On a failed Redis read skip publication. Hits need neither a flight nor a DB slot.
+If both DB slots are in use, allow up to 16 queued loads to wait up to 200 ms
+using a fair semaphore. This queue absorbs brief bursts without opening more
+connections. These are provisional limits. They do not bound total request time.
+
+Distinct price leaders can share one read-only transaction. While a loader
+is waiting for a DB slot or Hikari connection, other leaders can add their IDs.
+Once the connection is available the loader seals the group, then uses one
+Exposed SQL query for at most 32 IDs by default. There is no deliberate batching
+delay. The next group can start during execution. Per-ID validation preserves
+the missing and non-Dutch errors. Redis publication stays independent per key.
+The maximum wait for a joining leader is 3 seconds. A caller that leaves
+before the group is sealed removes its ID. A transaction failure fails the
+whole group and releases the slot. Writes and enclosing transactions bypass this path.
+
+After 200 ms a same-key follower may try an independent load under the same
+DB limit. Reuse a completed result before and after queueing. The same-key
+timeout alone is not a rejection. Count each
+503/2013 once by reason, including followers of a failed leader. Monitor active
+loads, queued reads and flights separately. See the [settings and counter
+definitions](../../DUTCH_PRICE_CACHE.md).
+
 The terminal adapter has a bounded 200 ms wait, 32 waiting followers per JVM and
-503/2014 on saturation. A price key has up to 32 followers per JVM. A waiter can
-fall back only within the price load limit. A warm terminal lookup bypasses the
+503/2014 on saturation. A warm terminal lookup bypasses the
 waiter queue even while another local request is loading that key. On a miss,
 only the leader rechecks Redis. Followers can reuse a SOLD or SETTLED result
 directly. Otherwise each takes a fresh database snapshot under the same load

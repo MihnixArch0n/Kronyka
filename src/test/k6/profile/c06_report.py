@@ -6,7 +6,7 @@ from pathlib import Path
 from statistics import median
 
 from summary import percentile
-from check_c06 import cache_delta, sample_issues
+from check_c06 import cache_delta, price_diagnostics, sample_issues
 
 
 def rows(path, sep=","):
@@ -85,6 +85,8 @@ def report(root):
         print("\n", run, "EXCLUDED " + ", ".join(invalid) if invalid else "OK", json.dumps(c, sort_keys=True))
         if m.get("cache") == "true":
             print("  cache event deltas", dict(cache_delta(folder)))
+            peaks, _ = price_diagnostics(folder)
+            print("  sampled price gauge maxima", peaks or "n/a")
         for sample in observed[run]:
             phase, ep = sample["phase"], sample["endpoint"]
             if ep == "all":

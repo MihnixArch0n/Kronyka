@@ -12,6 +12,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.transaction.support.TransactionSynchronizationManager
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import org.apache.commons.pool2.impl.GenericObjectPoolConfig
 import redis.clients.jedis.Connection
 import redis.clients.jedis.DefaultJedisClientConfig
@@ -29,12 +31,17 @@ data class DutchCacheSettings(
     val timeoutMillis: Int = 100,
     val waitMillis: Long = 200,
     val maxWaiters: Int = 32,
-    val maxLoads: Int = Int.MAX_VALUE
+    val maxLoads: Int = Int.MAX_VALUE,
+    val maxFlights: Int = 32,
+    val dbQueueCapacity: Int = 16,
+    val dbWaitMillis: Long = 200,
+    val batchWaitMillis: Long = 3000
 ) {
     init {
         require(namespace.isNotBlank() && port in 1..65535)
         require(jitterSeconds in 0 until ttlSeconds)
         require(timeoutMillis > 0 && waitMillis > 0 && maxWaiters > 0 && maxLoads > 0)
+        require(maxFlights > 0 && dbQueueCapacity >= 0 && dbWaitMillis > 0 && batchWaitMillis > 0)
     }
 }
 
@@ -68,12 +75,16 @@ class DutchCacheConfig {
     @Bean
     fun cachedPriceReader(
         redis: RedisClient, settings: DutchCacheSettings, metrics: MeterRegistry,
-        service: DutchAuctionService, calculator: DutchPriceCalculator, dataSource: DataSource
+        service: DutchAuctionService, calculator: DutchPriceCalculator, dataSource: DataSource,
+        transactionManager: PlatformTransactionManager
     ): DutchPriceReader {
         val reader = DutchPriceCache(
             RedisTermsStore(redis, settings, metrics), { DutchTerms(service.getDutchAuction(it)) },
             calculator, metrics, loadLimit(settings, dataSource),
-            settings.maxWaiters, settings.waitMillis
+            settings.maxWaiters, settings.waitMillis,
+            maxFlights = settings.maxFlights, dbQueueCapacity = settings.dbQueueCapacity,
+            dbWaitMillis = settings.dbWaitMillis, batchWaitMillis = settings.batchWaitMillis,
+            query = ExposedDutchTermsQuery(TransactionTemplate(transactionManager).apply { isReadOnly = true })
         )
         return DutchPriceReader { id ->
             if (TransactionSynchronizationManager.isActualTransactionActive()) service.getCurrentPrice(id)

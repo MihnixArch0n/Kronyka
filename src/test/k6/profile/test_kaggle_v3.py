@@ -16,6 +16,44 @@ import summary
 
 
 class KaggleRunnerTest(unittest.TestCase):
+    def test_price_diagnostics_distinguish_timeout_events_from_rejections(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for phase, n in (("before", 2), ("after", 5)):
+                node = {k: {"VALUE": 0} for k in runner.PRICE_GAUGES}
+                for event, count in (("rejected", n), ("db_wait_timeout", n), ("wait_timeout", n + 2)):
+                    node["kronyka.dutch.price.cache?tag=event:" + event] = {"COUNT": count}
+                (root / f"actuator-{phase}.json").write_text(json.dumps({"9092": node, "9093": node}))
+            (root / "gauges.jsonl").write_text(json.dumps({
+                "metrics": {"9093": {runner.PRICE_GAUGES[0]: {"VALUE": 2}}}
+            }))
+            peaks, errors = check_c06.price_diagnostics(root)
+            self.assertFalse(errors)
+            self.assertEqual(peaks, {"9093/kronyka.dutch.price.db.active": 2})
+            self.assertEqual(check_c06.cache_delta(root)["db_wait_timeout"], 6)
+            path = root / "actuator-after.json"
+            snapshot = json.loads(path.read_text())
+            snapshot["9092"][runner.PRICE_GAUGES[0]]["VALUE"] = 1
+            snapshot["9093"]["kronyka.dutch.price.cache?tag=event:flight_limit"] = {"COUNT": 1}
+            path.write_text(json.dumps(snapshot))
+            self.assertEqual(len(check_c06.price_diagnostics(root)[1]), 2)
+
+    def test_price_diagnostics_detect_offsetting_replica_errors_and_allow_legacy_jars(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            before, after = (root / f"actuator-{phase}.json" for phase in ("before", "after"))
+            for path in (before, after):
+                path.write_text(json.dumps({"9092": {}, "9093": {}}))
+            self.assertEqual(check_c06.price_diagnostics(root), ({}, []))
+            gauges = {k: {"VALUE": 0} for k in runner.PRICE_GAUGES}
+            before.write_text(json.dumps({"9092": gauges, "9093": gauges}))
+            prefix = "kronyka.dutch.price.cache?tag=event:"
+            after.write_text(json.dumps({
+                "9092": {**gauges, prefix + "rejected": {"COUNT": 1}},
+                "9093": {**gauges, prefix + "flight_limit": {"COUNT": 1}},
+            }))
+            self.assertEqual(len(check_c06.price_diagnostics(root)[1]), 2)
+
     def test_k6_setup_data_stays_out_of_results(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

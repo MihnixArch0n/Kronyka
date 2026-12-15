@@ -23,7 +23,11 @@ All properties below are under `kronyka.cache.dutch-price`.
 | timeout-millis | 100 | Redis connect, socket and pool acquisition timeouts |
 | wait-millis | 200 | Maximum wait for a concurrent fill before trying a bounded independent DB read |
 | max-waiters | 32 | Concurrent followers permitted per key per replica |
+| max-flights | 32 | Distinct price keys being filled per replica, including the Redis recheck and publication |
 | max-loads | Half the database pool, minimum one | Optional lower ceiling on concurrent origin reads per replica |
+| db-queue-capacity | 16 | Waiting origin reads per replica across all keys, zero for immediate refusal when busy |
+| db-wait-millis | 200 | Maximum wait for a DB slot after the immediate attempt, also applied to fallback |
+| batch-wait-millis | 3000 | Maximum wait for another key's loader to finish the shared query |
 
 A missing or invalid auction is never cached. When Redis fails, the reader uses its share of DB capacity. A failed Redis write leaves a successful DB response usable. A saturated loader returns HTTP 503 with application code 2013. Redis entries are versioned by representation; change the key version if the stored schema changes.
 
@@ -40,6 +44,22 @@ $env:C02_MEASURE = 'true'
 Remove the disposable container with `docker stop kronyka-c02-test`. The local measurement uses MockMvc and H2, issues the same 128 GETs twice per mode and reports repository loads and P95 in the Gradle test XML under `build/test-results/test`. The first pass uses new IDs; the second repeats them. Use the shared PostgreSQL/k6 benchmark protocol for release comparisons.
 
 Micrometer counter `kronyka.dutch.price.cache` has a bounded `event` tag. Read `hit` and `miss` as Redis lookup counts: a load leader rechecks a cold miss before reading the DB. Compare `db_load` with successful GETs for origin reads per request. Track `read_error`, `write_error`, `decode_error`, `invalidated`, `fallback_db_load`, `coalesced`, `wait_fallback` and `rejected` to distinguish outages and overload. Use before/after deltas of `expired_keys` and `evicted_keys` from `docker compose -f compose.yaml -f compose.redis.yaml exec redis redis-cli INFO stats`; those two counters cover the whole Redis instance.
+
+The gauges `kronyka.dutch.price.db.active`, `kronyka.dutch.price.db.waiting` and
+`kronyka.dutch.price.flights` should drain to zero after the load stops.
+At rest, the delta of `rejected` equals the sum of `flight_limit`, `waiter_limit`,
+`db_queue_full`, `db_wait_timeout`, `batch_timeout` and `interrupted`. Each affected caller counts
+once. A follower reaching its time limit increments `wait_timeout` and increments
+`wait_fallback` only when it starts another DB read. Neither is a refusal reason.
+
+Distinct cold keys can share one SQL query while a connection is pending.
+`batch_join` counts joins, `db_load` counts requested IDs at query time and
+`db_query` counts query attempts. A join can time out before a query starts.
+Only valid terms are cached. See [ADR-005](phase2/adr/ADR-005-cache-aside.md)
+for the bounds and failure behavior.
+The [local batching comparison](phase2/03-scalability/price-batching-2026-12-15/RESULTS.md)
+records the effect on refusals and accepted latency at each load.
+
 ## Docker-backed C02 results · 2026-12-08
 
 PostgreSQL 18 and Redis 7.4.2 ran in Docker. The application and MockMvc ran in the host Gradle test JVM. Each cache mode used 128 seeded Dutch auctions. Pass 1 read each ID once, then pass 2 repeated the same IDs in the same order. All 512 sequential GETs returned HTTP 200 and the expected price of 50,000 VND. All 10 C02 tests passed.

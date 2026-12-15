@@ -6,25 +6,63 @@ import json
 import hashlib
 from pathlib import Path
 
-from kaggle_v3 import FLAGS, VERSIONS, workloads, matrix
+from kaggle_v3 import FLAGS, PRICE_EVENTS, PRICE_GAUGES, REJECTION_REASONS, VERSIONS, workloads, matrix
 
 
 def fields(path):
     return dict(line.split("=", 1) for line in path.read_text(encoding="utf8").splitlines() if "=" in line)
 
 
-def cache_delta(directory):
-    def snapshot(phase):
-        data = json.loads((directory / f"actuator-{phase}.json").read_text())
-        if len(data) != 2:
-            raise ValueError("Expected both application replicas")
-        return Counter({event: sum(node.get("kronyka.dutch.price.cache?tag=event:" + event, {}).get("COUNT", 0)
-                                   for node in data.values())
-                        for event in ("hit", "miss", "db_load", "fallback_db_load", "rejected")})
+def price_snapshot(directory, phase):
+    data = json.loads((directory / f"actuator-{phase}.json").read_text())
+    if len(data) != 2:
+        raise ValueError("Expected both application replicas")
+    return data
 
-    delta = snapshot("after")
-    delta.subtract(snapshot("before"))
+
+def price_counts(node):
+    return Counter({event: node.get("kronyka.dutch.price.cache?tag=event:" + event, {}).get("COUNT", 0)
+                    for event in PRICE_EVENTS})
+
+
+def cache_delta(directory):
+    delta = Counter()
+    for node in price_snapshot(directory, "after").values():
+        delta.update(price_counts(node))
+    for node in price_snapshot(directory, "before").values():
+        delta.subtract(price_counts(node))
     return delta
+
+
+def price_diagnostics(directory):
+    """Read per-node samples without interpreting missing legacy gauges as zero."""
+    before = price_snapshot(directory, "before")
+    nodes = price_snapshot(directory, "after")
+    if not any(key in node for data in (before, nodes) for node in data.values() for key in PRICE_GAUGES):
+        return {}, []
+    errors = []
+    peaks = {}
+    for node, metrics in nodes.items():
+        delta = price_counts(metrics)
+        delta.subtract(price_counts(before.get(node, {})))
+        if any(n < 0 for n in delta.values()) or sum(delta[key] for key in REJECTION_REASONS) != delta["rejected"]:
+            errors.append(f"{node} price counters decreased or rejection reasons do not reconcile")
+        for key in PRICE_GAUGES:
+            if before.get(node, {}).get(key, {}).get("VALUE") != 0:
+                errors.append(f"{node} {key} missing or not idle before load")
+            if metrics.get(key, {}).get("VALUE") != 0:
+                errors.append(f"{node} {key} missing or not idle after load")
+    samples = directory / "gauges.jsonl"
+    if samples.is_file():
+        for line in samples.read_text().splitlines():
+            values = json.loads(line)["metrics"]
+            for node in nodes:
+                for key in PRICE_GAUGES:
+                    value = values.get(node, {}).get(key, {}).get("VALUE")
+                    if value is not None:
+                        label = f"{node}/{key}"
+                        peaks[label] = max(peaks.get(label, value), value)
+    return peaks, errors
 
 
 def verify_cache(directory, state, count):
@@ -79,6 +117,8 @@ def sample_issues(directory, manifest, metrics):
             errors.append("incomplete login or auction schedule")
         if count("recovery_ok") not in (20, 21):
             errors.append("incomplete recovery")
+    if manifest.get("cache") == "true":
+        errors.extend(price_diagnostics(directory)[1])
     if manifest.get("scenario") == "dutch-price" and manifest.get("cache") == "true":
         if not verify_cache(directory, manifest["cache_state"], count("api_requests")):
             errors.append("cache counters do not match request stream")

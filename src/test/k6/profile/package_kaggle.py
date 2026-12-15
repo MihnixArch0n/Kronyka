@@ -86,7 +86,13 @@ if __name__ == "__main__":
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--build-only", action="store_true")
     parser.add_argument("--reuse-jars", action="store_true")
+    parser.add_argument("--v3-ref", help="Build the V3 jar from this committed revision instead of the historical pin")
     args = parser.parse_args()
+    if args.v3_ref:
+        COMMITS["v3"] = subprocess.check_output(
+            ["git", "rev-parse", "--verify", "--end-of-options", args.v3_ref + "^{commit}"], cwd=ROOT, text=True
+        ).strip()
+    print("V3 application commit", COMMITS["v3"])
     if not args.reuse_jars:
         results = {v: build(v, sha, args.offline) for v, sha in COMMITS.items()}
         (OUT / "jars.json").write_text(json.dumps(results, indent=2))

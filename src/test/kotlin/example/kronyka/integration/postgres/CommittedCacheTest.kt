@@ -8,10 +8,20 @@ import example.kronyka.domain.event.AuctionChangePublisher
 import example.kronyka.domain.event.AuctionChangeType
 import example.kronyka.domain.model.Auction
 import example.kronyka.domain.model.AuctionStatus
+import example.kronyka.domain.model.AuctionNotFoundException
+import example.kronyka.domain.model.InvalidAuctionStateException
+import example.kronyka.domain.model.DutchAuction
+import example.kronyka.domain.service.DutchPriceCalculator
 import example.kronyka.domain.service.AuctionUseCases
 import example.kronyka.infrastructure.cache.DutchCacheConfig
 import example.kronyka.infrastructure.cache.DutchCacheSettings
+import example.kronyka.infrastructure.cache.DutchPriceCache
+import example.kronyka.infrastructure.cache.DutchTerms
+import example.kronyka.infrastructure.cache.DutchTermsQuery
+import example.kronyka.infrastructure.cache.ExposedDutchTermsQuery
 import example.kronyka.infrastructure.cache.RedisTerminalCache
+import example.kronyka.infrastructure.cache.RedisTermsStore
+import example.kronyka.infrastructure.cache.TermsStore
 import example.kronyka.integration.postgres.support.PostgresRaceTest
 import example.kronyka.integration.postgres.support.PostgresRaceTestBase
 import example.kronyka.presentation.dto.toDetailResponse
@@ -23,8 +33,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.test.context.TestPropertySource
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import redis.clients.jedis.RedisClient
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.minutes
@@ -47,11 +60,103 @@ class CommittedCacheTest : PostgresRaceTestBase() {
     @Autowired private lateinit var settings: DutchCacheSettings
     @Autowired private lateinit var redis: RedisClient
     @Autowired private lateinit var registry: MeterRegistry
+    @Autowired private lateinit var txManager: PlatformTransactionManager
 
     private fun key(id: Uuid) = "${settings.namespace}:terminal-detail:v1:$id"
     private fun priceKey(id: Uuid) = "${settings.namespace}:dutch-price-params:v1:$id"
     private fun purchaseEvents() =
         registry.counter("kronyka.cache.committed", "change", "DUTCH_PURCHASED").count()
+
+    @Test
+    fun `one query isolates missing and non Dutch keys and publishes only valid terms`() {
+        val seller = fixtures.user()
+        val now = dbNow()
+        val dutch = fixtures.dutchAuction(seller, now - 90.minutes)
+        val future = fixtures.dutchAuction(seller, now + 1.minutes)
+        val other = fixtures.vickreyAuction(seller, now - 2.minutes, now - 1.minutes, 500L)
+        val absent = Uuid.random()
+        val meters = SimpleMeterRegistry()
+        val store = RedisTermsStore(redis, settings, meters)
+        val loading = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val origin = ExposedDutchTermsQuery(TransactionTemplate(txManager).apply { isReadOnly = true })
+        val reader = DutchPriceCache(store, { error("Unexpected fallback") }, DutchPriceCalculator(),
+            meters, 2, 32, 10000, batchWaitMillis = 10000, query = DutchTermsQuery { ids ->
+                loading.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                origin.fetch(ids)
+            })
+        Executors.newVirtualThreadPerTaskExecutor().use { pool ->
+            val first = pool.submit<Long> { reader.price(dutch.id) }
+            val rest = try {
+                loading.await(5, TimeUnit.SECONDS) shouldBe true
+                val calls = listOf(other.id, absent, future.id).map { key -> pool.submit<Long> { reader.price(key) } }
+                val joined = meters.counter("kronyka.dutch.price.cache", "event", "batch_join")
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (joined.count() < 3 && System.nanoTime() < deadline) Thread.sleep(1)
+                joined.count() shouldBe 3.0
+                calls
+            } finally {
+                release.countDown()
+            }
+            first.get(5, TimeUnit.SECONDS) shouldBe 500_000L
+            val wrong = shouldThrow<ExecutionException> { rest[0].get(5, TimeUnit.SECONDS) }
+            (wrong.cause is InvalidAuctionStateException) shouldBe true
+            val missing = shouldThrow<ExecutionException> { rest[1].get(5, TimeUnit.SECONDS) }
+            (missing.cause is AuctionNotFoundException) shouldBe true
+            rest[2].get(5, TimeUnit.SECONDS) shouldBe future.startPrice
+        }
+        meters.counter("kronyka.dutch.price.cache", "event", "db_query").count() shouldBe 1.0
+        store.read(dutch.id) shouldBe DutchTerms(dutch)
+        store.read(future.id) shouldBe DutchTerms(future)
+        store.read(other.id) shouldBe null
+        store.read(absent) shouldBe null
+    }
+
+    @Test
+    fun `a stalled price publication allows a different DB load, purchase and settlement`() {
+        val (seller, buyer) = fixtures.users(2)
+        val now = dbNow()
+        val first = fixtures.dutchAuction(seller, now - 90.minutes)
+        val second = fixtures.dutchAuction(seller, now - 90.minutes)
+        val expired = fixtures.vickreyAuction(seller, now - 2.minutes, now - 1.minutes, 500L)
+        fixtures.revealedBid(expired.id, buyer, 900L, "private-salt")
+        val meters = SimpleMeterRegistry()
+        val remote = RedisTermsStore(redis, settings, meters)
+        val publishing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val delayed = object : TermsStore by remote {
+            override fun write(id: Uuid, terms: DutchTerms) {
+                if (id == first.id) {
+                    publishing.countDown()
+                    check(release.await(15, TimeUnit.SECONDS))
+                }
+                remote.write(id, terms)
+            }
+        }
+        val reader = DutchPriceCache(delayed, { DutchTerms(fixtures.auction(it) as DutchAuction) },
+            DutchPriceCalculator(), meters, 1, 32, 10000)
+        Executors.newVirtualThreadPerTaskExecutor().use { pool ->
+            val leader = pool.submit<Long> { reader.price(first.id) }
+            try {
+                publishing.await(5, TimeUnit.SECONDS) shouldBe true
+                meters.get("kronyka.dutch.price.db.active").gauge().value() shouldBe 0.0
+                meters.get("kronyka.dutch.price.flights").gauge().value() shouldBe 1.0
+                reader.price(second.id) shouldBe 500_000L
+                writes.buyDutchAuction(second.id, buyer)
+                writes.settleVickreyAuction(expired.id)
+                terminalWrites(second.id).size shouldBe 1
+                terminalWrites(expired.id).size shouldBe 1
+            } finally {
+                release.countDown()
+            }
+            leader.get(5, TimeUnit.SECONDS) shouldBe 500_000L
+        }
+        val before = registry.counter("kronyka.dutch.price.cache", "event", "db_load").count()
+        reads.price(first.id) shouldBe 500_000L
+        reads.price(second.id) shouldBe 500_000L
+        registry.counter("kronyka.dutch.price.cache", "event", "db_load").count() shouldBe before
+    }
 
     @Test
     fun `late live snapshot cannot refill after another client buys`() {

@@ -24,6 +24,10 @@ BASE = "http://127.0.0.1:18080"
 HTTP = build_opener(ProxyHandler({}))
 VERSIONS = ("v0", "v1", "v2-single", "v2-dual", "v3-direct", "v3-cache", "v3-final")
 STORES = {"cache": (16379, "allkeys-lru"), "admission": (16380, "noeviction")}
+REJECTION_REASONS = ("flight_limit", "waiter_limit", "db_queue_full", "db_wait_timeout", "batch_timeout", "interrupted")
+PRICE_EVENTS = ("hit", "miss", "db_load", "fallback_db_load", "rejected", "coalesced", "wait_timeout",
+                "wait_fallback", "read_error", "write_error", "db_query", "batch_join", *REJECTION_REASONS)
+PRICE_GAUGES = ("kronyka.dutch.price.db.active", "kronyka.dutch.price.db.waiting", "kronyka.dutch.price.flights")
 FLAGS = {
     "v3-direct": (False, False, False),
     "v3-cache": (True, False, False),
@@ -187,8 +191,8 @@ def actuator(state):
                "kronyka.settlement.backlog", "kronyka.settlement.lag", "kronyka.settlement.retries",
                "kronyka.auth.bcrypt.active", "kronyka.auth.bcrypt.waiting",
                "kronyka.auth.bcrypt.wait", "kronyka.auth.bcrypt.execution", "kronyka.auth.bcrypt.rejected"]
-    metrics.extend("kronyka.dutch.price.cache?tag=event:" + key
-                   for key in ("hit", "miss", "db_load", "fallback_db_load", "rejected"))
+    metrics.extend(PRICE_GAUGES)
+    metrics.extend("kronyka.dutch.price.cache?tag=event:" + key for key in PRICE_EVENTS)
     metrics.extend("kronyka.admission?tag=result:" + key for key in ("allowed", "limited", "unavailable"))
     for port in state["management"]:
         root = f"http://127.0.0.1:{port}/actuator/metrics"

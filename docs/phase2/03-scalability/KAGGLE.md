@@ -10,6 +10,18 @@ python src/test/k6/profile/package_kaggle.py
 python -m unittest discover -s src/test/k6/profile
 ```
 
+The default V3 application pin reproduces the historical build listed below.
+To include the price admission fix after committing it, run
+`python src/test/k6/profile/package_kaggle.py --v3-ref HEAD` or specify its commit.
+The packager resolves that revision for every V3 mode and prints the full SHA.
+Uncommitted application changes are excluded. Record the resolved SHA with the
+results and use the same ref when reusing jars.
+
+For builds with price admission gauges, the report prints sampled maxima per JVM.
+The checker verifies that active reads, queued reads and in-flight keys return to
+zero and that rejection reasons sum to the total refused reads. Sampling can miss
+short peaks. Historical builds without these gauges report unavailable maxima.
+
 The packager exports only the build inputs of each exact commit to a temporary directory.
 It builds four Spring Boot jars, then packages the jars and a list of allowed benchmark
 scripts, SQL and gateway configuration. It records SHA-256 digests in `inputs.json`.
