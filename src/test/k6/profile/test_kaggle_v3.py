@@ -155,11 +155,11 @@ class KaggleRunnerTest(unittest.TestCase):
 
     def test_revision_two_pairs_identical_workloads_and_controls(self):
         for quick in (True, False):
-            reference = list(runner.matrix("v2-dual", quick))
+            reference = list(runner.matrix_v2("v2-dual", quick))
             for version in ("v3-direct", "v3-cache", "v3-final"):
-                self.assertEqual(reference, list(runner.matrix(version, quick)))
+                self.assertEqual(reference, list(runner.matrix_v2(version, quick)))
             for version in ("v3-limiter", "v3-bulkhead"):
-                self.assertEqual(reference[:2], list(runner.matrix(version, quick)))
+                self.assertEqual(reference[:2], list(runner.matrix_v2(version, quick)))
             self.assertEqual([20, 40], [args["LOGIN_RATE"] for _, _, args in reference[:2]])
             config = {name: args for name, _, args in reference}
             self.assertEqual(len(config), len(reference))
@@ -173,6 +173,55 @@ class KaggleRunnerTest(unittest.TestCase):
                     self.assertLessEqual(args["FIXTURE_COUNT"], 200000)
             self.assertEqual(config["vickrey-backlog"]["BENCHMARK_ACTORS"], config["vickrey-backlog"]["BACKLOG"] * 3)
             self.assertEqual({**config["price-cold"], "CACHE_STATE": "hot"}, config["price-hot"])
+
+    def test_protocol_three_distributes_only_capacity_traffic(self):
+        for quick in (True, False):
+            reference = list(runner.matrix("v2-dual", quick))
+            for version in ("v3-direct", "v3-cache", "v3-final"):
+                self.assertEqual(reference, list(runner.matrix(version, quick)))
+            for version in runner.VERSIONS + ("v3-limiter", "v3-bulkhead"):
+                old = list(runner.matrix_v2(version, quick))
+                new = list(runner.matrix(version, quick))
+                self.assertEqual(len(new), len(old))
+                for (name, scenario, cfg), previous in zip(new, old):
+                    if name == "read-heavy":
+                        self.assertEqual(cfg["CLIENT_MODE"], "anonymous")
+                        self.assertEqual(cfg["ARRIVAL_RATE"], 50)
+                        self.assertEqual(cfg["K6_LOCAL_IPS"].split(","),
+                                         [f"127.0.0.{n}" for n in range(2, 22)])
+                        self.assertEqual(cfg["VUS"], cfg["MAX_VUS"])
+                        self.assertEqual(cfg["VUS"], 20)
+                    else:
+                        self.assertEqual((name, scenario, cfg), previous)
+                    if scenario in ("mixed", "write-heavy") or name == "read-clients":
+                        self.assertEqual(cfg["CLIENT_MODE"], "distinct")
+                        self.assertEqual(cfg["BENCHMARK_ACTORS"], cfg.get("MAX_VUS", cfg.get("VUS", 20)))
+
+    def test_actor_validation_rejects_duplicate_misordered_or_missing_clients(self):
+        actors = [dict(id=f"00000000-0000-4000-8000-01{i:010d}", token=str(i)) for i in (1, 2)]
+        runner.validate_clients(actors, 2)
+        for bad in (actors[:1], actors[::-1], [actors[0]] * 2,
+                    [actors[0], dict(actors[1], token="1")], [actors[0], dict(actors[1], token="")]):
+            with self.assertRaises(ValueError):
+                runner.validate_clients(bad, 2)
+
+    def test_collapsed_identities_invalidate_a_successful_run(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "k6.log").touch()
+            metrics = {k: {"count": 50} for k in ("api_requests", "http_reqs")}
+            manifest = dict(protocol="3", client_mode="distinct", scenario="mixed", actors="20", load_model="vus")
+            for n in (0, 1, 19, 21):
+                metrics["active_benchmark_clients"] = {"count": n}
+                self.assertTrue(check_c06.sample_issues(root, manifest, metrics))
+            metrics["active_benchmark_clients"] = {"count": 20}
+            self.assertFalse(check_c06.sample_issues(root, manifest, metrics))
+            for phase in ("before", "after"):
+                (root / f"actuator-{phase}.json").write_text(json.dumps({"a": {}, "b": {}}))
+            manifest.update(client_mode="anonymous", scenario="read-heavy", limiter="true", vus="20")
+            for n in (1, 20):
+                (root / "anonymous.json").write_text(json.dumps(dict(observed=n, unexpected=0)))
+                self.assertEqual(bool(check_c06.sample_issues(root, manifest, metrics)), n != 20)
 
     def test_durations_do_not_include_recovery_or_warmup(self):
         self.assertEqual(c06_report.window(dict(work_seconds="20", warmup_seconds="10"), "login-spike"), 20)

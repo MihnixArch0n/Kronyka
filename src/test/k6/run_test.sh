@@ -63,7 +63,7 @@ trap cleanup EXIT
     "${APP_PROFILE:-unrecorded}" "${APP_SQL_LOGGING:-unrecorded}" "${APP_DB_POOL_SIZE:-10}" \
     "${APP_SETTLEMENT_DELAY_MS:-5000}" "${APP_SETTLEMENT_BATCH_SIZE:-50}"
   if [[ -n ${BENCHMARK_V3_STATE:-} ]]; then
-    printf 'protocol=2\nclient_mode=%s\nactors=%s\ncache_state=%s\ncache=%s\nlimiter=%s\nbulkhead=%s\n' \
+    printf 'protocol=3\nlocal_ips=%s\nclient_mode=%s\nactors=%s\ncache_state=%s\ncache=%s\nlimiter=%s\nbulkhead=%s\n' "${K6_LOCAL_IPS:-}" \
       "${CLIENT_MODE:-shared}" "${BENCHMARK_ACTORS:-0}" "${CACHE_STATE:-empty}" "${KRONYKA_CACHE_DUTCHPRICE_ENABLED:-false}" "$LIMITER" "$BULKHEAD"
     printf 'work_seconds=%s\n' "${WORK_SECONDS:-0}"
     if [[ $scenario == login-spike ]]; then

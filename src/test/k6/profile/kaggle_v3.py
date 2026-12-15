@@ -84,7 +84,7 @@ def workloads(version, quick):
         yield "login-spike", "login-spike", {}
 
 
-def matrix(version, quick):
+def matrix_v2(version, quick):
     """Protocol 2. Keep workloads() unchanged for auditing earlier archives."""
     seconds = 20 if quick else 60
     cases = list(workloads(version, quick))
@@ -116,6 +116,24 @@ def matrix(version, quick):
                 FIXTURE_COUNT=20 * (seconds + 3), WORK_SECONDS=seconds)
 
 
+def matrix(version, quick):
+    """Protocol 3. Bind anonymous readers to separate kernel loopback addresses."""
+    for name, scenario, cfg in matrix_v2(version, quick):
+        if name == "read-heavy":
+            cfg = dict(cfg, CLIENT_MODE="anonymous", VUS=20, MAX_VUS=20,
+                       K6_LOCAL_IPS=",".join(f"127.0.0.{i}" for i in range(2, 22)))
+        yield name, scenario, cfg
+
+
+def validate_clients(clients, count):
+    expected = [f"00000000-0000-4000-8000-01{i:010d}" for i in range(1, count + 1)]
+    if [actor["id"] for actor in clients] != expected:
+        raise ValueError("Missing, duplicate or misordered benchmark principals")
+    tokens = {actor["token"] for actor in clients}
+    if len(tokens) != count or not all(tokens):
+        raise ValueError("Missing or duplicate benchmark credentials")
+
+
 def prepare_clients():
     n = int(os.getenv("BENCHMARK_ACTORS", "0"))
     if not n:
@@ -132,6 +150,7 @@ def prepare_clients():
         if actor["user"]["user_id"] != uid or not actor["access_token"]:
             raise ValueError("Unexpected fixture identity")
         clients.append(dict(id=uid, token=actor["access_token"]))
+    validate_clients(clients[:n], n)
     for file, data in ((pool, clients), (path, clients[:n])):
         file.touch(mode=0o600)
         file.write_text(json.dumps(data))
@@ -327,6 +346,8 @@ def timed(directory, scenario):
         if memory.exists():
             log_row(samples, round(time.monotonic() - start, 3), "cgroup", int(memory.read_text()) // 1024, "-")
 
+    observed = set()
+    verify_ips = os.getenv("CLIENT_MODE") == "anonymous" and "admission" in state["stores"]
     sample()
     with (directory.parent / "locks" / (directory.name + ".csv")).open("w") as locks, \
             (directory / "k6.log").open("w") as log:
@@ -344,6 +365,9 @@ def timed(directory, scenario):
                     if elapsed >= next_metrics:
                         try:
                             values = actuator(state)
+                            if verify_ips:
+                                keys = redis("admission", "--scan", "--pattern", "*:anonymous:*")
+                                observed.update(k.rsplit(":", 1)[-1] for k in keys.splitlines())
                         except (OSError, ValueError) as error:
                             values = {"sampling_error": str(error)}
                         with (directory / "gauges.jsonl").open("a") as stream:
@@ -352,6 +376,11 @@ def timed(directory, scenario):
                     time.sleep(.5)
                 del roles["k6"]
                 sample()
+                if verify_ips:
+                    expected = {hashlib.sha256(ip.encode()).hexdigest()
+                                for ip in os.environ["K6_LOCAL_IPS"].split(",")}
+                    (directory / "anonymous.json").write_text(json.dumps(dict(
+                        observed=len(observed & expected), unexpected=len(observed - expected))))
         finally:
             stop(watcher)
             if private_summary.exists():
@@ -568,7 +597,7 @@ def main():
     state.chmod(0o755)
     folder = Path(tempfile.mkdtemp(prefix="kronyka-c06-results.", dir=work))
     print("Checkpoint directory", folder, flush=True)
-    for key in ("CLIENT_MODE", "BENCHMARK_ACTORS", "CACHE_STATE", "FIXTURE_COUNT", "BACKLOG",
+    for key in ("K6_LOCAL_IPS", "CLIENT_MODE", "BENCHMARK_ACTORS", "CACHE_STATE", "FIXTURE_COUNT", "BACKLOG",
                 "MAX_VUS", "VUS", "ARRIVAL_RATE", "LOAD_MODEL", "RAMP", "DATASET_SIZE", "WORK_SECONDS",
                 "LOGIN_RATE", "LOGIN_VUS", "SPIKE_WARMUP", "RACE_BUYERS", "COMMIT_WINDOW_MS", "REVEAL_WINDOW_MS", "SETTLEMENT_WAIT_MS"):
         os.environ.pop(key, None)
@@ -595,7 +624,7 @@ def main():
     plan = {v: [name for name, _, _ in cases[v]] for v in versions}
     (folder / "plan.json").write_text(json.dumps(plan, indent=2))
     with session.open("w") as info:
-        for key, val in dict(protocol=2, suite=suite, rounds=rounds, versions=" ".join(versions), started_at=now(),
+        for key, val in dict(protocol=3, suite=suite, rounds=rounds, versions=" ".join(versions), started_at=now(),
                 expected_runs=expected, nproc=output("nproc"), single_jvm="-Xms256m -Xmx1024m", single_pool=10,
                 dual_jvm="-XX:+UseG1GC -Xms128m -Xmx512m", dual_pool=5, settlement_workers="one per JVM",
                 redis=output(Path(os.environ["REDIS_BIN_DIR"]) / "redis-server", "--version"),

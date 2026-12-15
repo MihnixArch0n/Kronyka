@@ -6,7 +6,7 @@ import json
 import hashlib
 from pathlib import Path
 
-from kaggle_v3 import ADMISSION_FAILURES, FLAGS, PRICE_EVENTS, PRICE_GAUGES, REJECTION_REASONS, VERSIONS, workloads, matrix
+from kaggle_v3 import ADMISSION_FAILURES, FLAGS, PRICE_EVENTS, PRICE_GAUGES, REJECTION_REASONS, VERSIONS, workloads, matrix, matrix_v2
 
 
 def fields(path):
@@ -122,7 +122,17 @@ def sample_issues(directory, manifest, metrics):
         errors.append("dropped iterations")
     if count("verification_failed"):
         errors.append("failed verification")
+    if (manifest.get("protocol") == "3" and manifest.get("client_mode") == "distinct"
+            and manifest.get("scenario") in ("read-heavy", "mixed", "write-heavy")):
+        active = count("active_benchmark_clients")
+        expected = int(manifest["actors"])
+        if not 2 <= active <= expected or (manifest["load_model"] != "arrival" and active != expected):
+            errors.append("unexpected number of distinct benchmark clients")
     if manifest.get("limiter") == "true":
+        if manifest.get("client_mode") == "anonymous":
+            observed = json.loads((directory / "anonymous.json").read_text())
+            if observed != {"observed": int(manifest["vus"]), "unexpected": 0}:
+                errors.append("anonymous source IPs do not match the planned clients")
         decisions = admission_delta(directory)
         if decisions["unavailable"]:
             errors.append("admission unavailable during timed workload")
@@ -169,10 +179,10 @@ def audit(root):
     issues = []
     excluded = []
     revision = session.get("protocol", "1")
-    if revision not in ("1", "2"):
+    if revision not in ("1", "2", "3"):
         raise ValueError("Unsupported protocol")
-    current = revision == "2"
-    cases = matrix if current else workloads
+    current = revision != "1"
+    cases = {"1": workloads, "2": matrix_v2, "3": matrix}[revision]
     if current:
         plan = {v: [name for name, _, _ in cases(v, quick)] for v in versions}
         if json.loads((root / "plan.json").read_text()) != plan:
@@ -234,7 +244,7 @@ def audit(root):
                 cfg = next(p for name, _, p in cases(row["version"], quick) if name == row["workload"])
                 cache, limiter, bulkhead = FLAGS.get(row["version"], (False,) * 3)
                 duration = "20s" if quick else "60s"
-                expected_fields = dict(protocol="2", run_id=run, scenario=row["scenario"],
+                expected_fields = dict(protocol=revision, run_id=run, scenario=row["scenario"],
                     client_mode=cfg.get("CLIENT_MODE", "shared"), actors=cfg.get("BENCHMARK_ACTORS", 0),
                     cache_state=cfg.get("CACHE_STATE", "empty"), work_seconds=cfg.get("WORK_SECONDS", 0),
                     duration=duration, vus=cfg.get("VUS", 20), max_vus=cfg.get("MAX_VUS", cfg.get("VUS", 20)),
@@ -242,6 +252,8 @@ def audit(root):
                     load_model=cfg.get("LOAD_MODEL", "vus"), arrival_rate=cfg.get("ARRIVAL_RATE", 50),
                     cache=str(cache).lower(), limiter=str(limiter).lower(), bulkhead=str(bulkhead).lower(),
                     tooling_sha256=hashlib.sha256((root / "inputs.json").read_bytes()).hexdigest())
+                if revision == "3":
+                    expected_fields["local_ips"] = cfg.get("K6_LOCAL_IPS", "")
                 if cfg.get("WORK_SECONDS"):
                     expected_fields["warmup_seconds"] = 10 if quick else 30
                     if manifest.get("warmup_exit_code") not in ("0", "99"):

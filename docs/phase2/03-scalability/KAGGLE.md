@@ -27,7 +27,7 @@ It builds four Spring Boot jars, then packages the jars and a list of allowed be
 scripts, SQL and gateway configuration. It records SHA-256 digests in `inputs.json`.
 The tooling digest identifies the script snapshot independently of the V3 application
 commit. Keep the dataset and CPU notebook private. Upload only
-`build/kaggle-v3/revision2/kronyka-v3.bundle` to a **new private dataset** for the next run.
+`build/kaggle-v3/revision3/kronyka-v3.bundle` to a **new private dataset** for the next run.
 Leave the original dataset and running notebooks unchanged. Keep API credentials on the local host.
 
 ## Notebook
@@ -84,7 +84,7 @@ as the single modes. Each JVM runs settlement. The terminal detail cache remains
 off per deployment defaults. The V2 commit includes subsequent fixes to the code
 measured in the older B06 notebook.
 
-Protocol 2 runs 106 workload/version pairs per full round. Version order rotates over three
+Protocol 3 runs 106 workload/version pairs per full round. Version order rotates over three
 rounds. V0 uses the historical smoke and read-heavy points. The 11 B06 scenarios
 remain on V1, both V2 configurations and the three main V3 configurations, with
 revised user pacing and fixtures. Compare modes **within the same protocol**.
@@ -97,7 +97,7 @@ own timings. The 60-auction Vickrey backlog allows 60 s for each bid phase and
 
 | Workload | Offered traffic | Interpretation |
 |---|---|---|
-| read-heavy | 50 reads/s, one anonymous IP | Deliberate quota pressure above the 15/s IP budget |
+| read-heavy | 50 reads/s across 20 anonymous loopback IPs | Check the source addresses observed by admission |
 | read-clients | 50 reads/s, 20 accounts | Same read stream with verified identities |
 | mixed-clients | 30 operations/s, 30 accounts | 70% reads and 30% writes |
 | write-clients | 15 operations/s, 20 accounts | Includes additional prerequisite and verification requests |
@@ -105,6 +105,22 @@ own timings. The 60-auction Vickrey backlog allows 60 s for each bid phase and
 | mixed-spike and mixed-arrival | 500 peak users or 100 operations/s | Explicit overload probes, including a 1 s ramp up and 15 s ramp down for the spike |
 | price-cold and price-hot | 10 reads/s, identical ordered IDs | Prime both streams including the boundary request, then clear only the cold cache |
 | login-spike and login-stress | 20 or 40 logins/s plus 10 independent price reads/s | A 12 s drain after the main window, then 2 logins/s for 10 s |
+
+Protocol 3 binds read-heavy sockets to 127.0.0.2 through 127.0.0.21 using
+`K6_LOCAL_IPS` inside the Linux benchmark host. The gateway sees the actual peer.
+The runner supplies no forwarded headers. With admission enabled, the runner
+samples anonymous Redis keys after the quota reset and saves aggregate matches
+in `anonymous.json`. Missing or unexpected addresses invalidate the sample.
+Login pressure and cache temperature controls retain their original sources.
+The checker still accepts protocol 1 and 2 archives with their original matrices.
+
+Mixed and write workloads allocate one seeded account per possible VU, up to
+1,000. The runner validates IDs and unique credentials. The k6 counter
+`active_benchmark_clients` counts each VU selecting its own account once.
+Closed workloads require full participation. Arrival executors may need fewer
+VUs than the pool size. Global quotas still apply and HTTP 429 remains visible.
+See the [local client distribution check](benchmark-clients-2026-12-15/RESULTS.md)
+for observed participation and the remaining overload failures.
 
 Distinct clients authenticate with seeded accounts before warm-up. Tokens are private
 temporary inputs. Vickrey writes use fresh fixture slots, with separate participants

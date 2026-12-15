@@ -51,7 +51,7 @@ def report(root):
     observed = defaultdict(list)
     for row in rows(root / "endpoint-latency.csv"):
         observed[row["run"]].append(row)
-    if session.get("protocol") == "2":
+    if session.get("protocol") in ("2", "3"):
         plan = json.loads((root / "plan.json").read_text())
     else:
         from kaggle_v3 import workloads
@@ -66,7 +66,7 @@ def report(root):
         m = fields(folder / "manifest.txt")
         c = counters[run]
         invalid = []
-        if session.get("protocol") == "2":
+        if session.get("protocol") in ("2", "3"):
             metrics = json.loads((folder / "summary.json").read_text())["metrics"]
             invalid.extend(sample_issues(folder, m, metrics))
             if metrics["api_requests"]["count"] != c.get("api_requests"):
@@ -83,6 +83,12 @@ def report(root):
             raise ValueError(f"{run}: incomplete API samples")
         seconds = window(m, row["scenario"])
         print("\n", run, "EXCLUDED " + ", ".join(invalid) if invalid else "OK", json.dumps(c, sort_keys=True))
+        if session.get("protocol") == "3":
+            if m.get("client_mode") == "anonymous" and m.get("limiter") == "true":
+                print("  anonymous IPs", json.loads((folder / "anonymous.json").read_text()))
+            elif m.get("client_mode") == "distinct" and row["scenario"] in ("read-heavy", "mixed", "write-heavy"):
+                print("  active clients / pool", metrics.get("active_benchmark_clients", {}).get("count", 0),
+                      "/", m["actors"])
         if m.get("limiter") == "true":
             print("  admission deltas", dict(admission_delta(folder)))
         if m.get("cache") == "true":

@@ -1,13 +1,28 @@
 import exec from 'k6/execution';
 import { SharedArray } from 'k6/data';
+import { Counter } from 'k6/metrics';
 import { sleep } from 'k6';
 
 export const distinct = __ENV.CLIENT_MODE === 'distinct';
-const clients = distinct ? new SharedArray('benchmark principals', () => JSON.parse(open(__ENV.ACTOR_FILE))) : [];
+const clients = distinct ? new SharedArray('benchmark principals', () => {
+  const pool = JSON.parse(open(__ENV.ACTOR_FILE));
+  const count = Number(__ENV.BENCHMARK_ACTORS);
+  if (pool.length !== count || pool.some(actor => !actor.id || !actor.token) ||
+      new Set(pool.map(actor => actor.id)).size !== count || new Set(pool.map(actor => actor.token)).size !== count) {
+    throw Error('Missing or duplicate benchmark principals');
+  }
+  return pool;
+}) : [];
+const activeClients = distinct ? new Counter('active_benchmark_clients') : null;
+let counted = false;
 export function principal(offset = 0) {
   if (!distinct) return undefined;
   const id = exec.vu.idInTest;
   if (id > clients.length || clients.length < 2) throw Error('Missing benchmark principal');
+  if (!counted && offset === 0) {
+    activeClients.add(1);
+    counted = true;
+  }
   return clients[(id - 1 + offset) % clients.length];
 }
 

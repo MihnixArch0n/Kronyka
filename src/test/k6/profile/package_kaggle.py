@@ -57,7 +57,7 @@ def inputs():
 
 def package():
     jars = json.loads((OUT / "jars.json").read_text())
-    archive = OUT / "revision2/kronyka-v3.bundle"
+    archive = OUT / "revision3/kronyka-v3.bundle"
     archive.parent.mkdir(exist_ok=True, parents=True)
     with tarfile.open(archive.with_suffix(".tmp"), "w:gz", compresslevel=1) as bundle:
         def add(name, payload, mode=0o600):
