@@ -7,6 +7,7 @@ import example.kronyka.domain.model.AuctionNotFoundException
 import example.kronyka.domain.model.InvalidAuctionStateException
 import example.kronyka.domain.service.DutchPriceCalculator
 import io.micrometer.core.instrument.MeterRegistry
+import io.micrometer.core.instrument.Timer
 import kotlinx.serialization.Serializable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
@@ -75,6 +76,19 @@ internal class DutchPriceCache(
     private var pending: Batch? = null
     private val dbSlots = Semaphore(maxLoads, true)
     private val queue = Semaphore(dbQueueCapacity)
+    private val batchSize = metrics.summary("kronyka.dutch.price.batch.size")
+    private val flightWait = metrics.timer("kronyka.dutch.price.wait", "stage", "flight")
+    private val batchWait = metrics.timer("kronyka.dutch.price.wait", "stage", "batch")
+    private val slotWait = metrics.timer("kronyka.dutch.price.wait", "stage", "db")
+
+    private inline fun <T> timed(timer: Timer, block: () -> T): T {
+        val start = System.nanoTime()
+        try {
+            return block()
+        } finally {
+            timer.record(System.nanoTime() - start, TimeUnit.NANOSECONDS)
+        }
+    }
 
     init {
         metrics.gauge("kronyka.dutch.price.db.active", dbSlots) { (maxLoads - it.availablePermits()).toDouble() }
@@ -148,7 +162,7 @@ internal class DutchPriceCache(
         try {
             count("coalesced")
             return try {
-                flight.result.get(waitMillis, TimeUnit.MILLISECONDS)
+                timed(flightWait) { flight.result.get(waitMillis, TimeUnit.MILLISECONDS) }
             } catch (_: TimeoutException) {
                 count("wait_timeout")
                 readDatabase(id, cacheUnavailable, flight)
@@ -181,6 +195,7 @@ internal class DutchPriceCache(
                             pending = null
                             batch.ids.toList()
                         }
+                        batchSize.record(ids.size.toDouble())
                         count("db_query")
                         metrics.counter("kronyka.dutch.price.cache", "event", "db_load").increment(ids.size.toDouble())
                         ids
@@ -198,7 +213,7 @@ internal class DutchPriceCache(
         } else {
             count("batch_join")
             try {
-                batch.result.get(batchWaitMillis, TimeUnit.MILLISECONDS)
+                timed(batchWait) { batch.result.get(batchWaitMillis, TimeUnit.MILLISECONDS) }
             } catch (_: TimeoutException) {
                 throw Rejected("batch_timeout")
             } catch (_: InterruptedException) {
@@ -234,6 +249,7 @@ internal class DutchPriceCache(
             if (fallback) count("fallback_db_load")
             count("db_load")
             count("db_query")
+            batchSize.record(1.0)
             return load(id)
         } finally {
             dbSlots.release()
@@ -246,7 +262,8 @@ internal class DutchPriceCache(
             if (dbSlots.tryAcquire(0, TimeUnit.MILLISECONDS)) return
             if (!queue.tryAcquire()) throw Rejected("db_queue_full")
             try {
-                if (!dbSlots.tryAcquire(dbWaitMillis, TimeUnit.MILLISECONDS)) throw Rejected("db_wait_timeout")
+                val acquired = timed(slotWait) { dbSlots.tryAcquire(dbWaitMillis, TimeUnit.MILLISECONDS) }
+                if (!acquired) throw Rejected("db_wait_timeout")
             } finally {
                 queue.release()
             }

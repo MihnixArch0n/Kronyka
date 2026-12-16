@@ -12,11 +12,12 @@ import redis.clients.jedis.DefaultJedisClientConfig
 import redis.clients.jedis.RedisClient
 import redis.clients.jedis.exceptions.JedisException
 import java.time.Duration
+import java.util.concurrent.TimeUnit
 
 sealed interface Admission {
     data object Allowed : Admission
     data object Unavailable : Admission
-    data class Limited(val retrySeconds: Long) : Admission
+    data class Limited(val retrySeconds: Long, val budgetIndex: Int = 0) : Admission
 }
 
 fun interface Limiter {
@@ -37,22 +38,33 @@ class RedisAdmission(settings: AdmissionSettings, private val meters: MeterRegis
             setMaxWait(Duration.ofMillis(settings.timeoutMillis.toLong()))
         }).build()
 
+    private val duration = meters.timer("kronyka.admission.duration")
+    private val commandTime = meters.timer("kronyka.admission.redis.duration")
     private val dispatcher = AdmissionDispatcher(settings, meters) { batch ->
         client.pipelined().use { pipeline ->
-            val replies = batch.map { request ->
-                // Socket validation may have consumed the remaining request budget.
-                if (!request.pending()) return@map null
-                val budgets = request.budgets
-                val keys = budgets.map { prefix + it.key }
-                val args = budgets.flatMap { listOf(it.quota.burst.toString(), it.quota.perSecond.toString()) }
-                pipeline.eval(script, keys, args)
+            val started = System.nanoTime()
+            val replies = try {
+                val commands = batch.map { request ->
+                    // Socket validation may have consumed the remaining request budget.
+                    if (!request.pending()) return@map null
+                    val budgets = request.budgets
+                    val keys = budgets.map { prefix + it.key }
+                    val args = budgets.flatMap { listOf(it.quota.burst.toString(), it.quota.perSecond.toString()) }
+                    pipeline.eval(script, keys, args)
+                }
+                pipeline.sync()
+                commands
+            } finally {
+                commandTime.record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
             }
-            pipeline.sync()
             replies.map { reply ->
                 if (reply == null) return@map Admission.Unavailable
                 try {
-                    val wait = reply.get() as Long
-                    if (wait == 0L) Admission.Allowed else Admission.Limited((wait + 999) / 1000)
+                    val result = reply.get()
+                    if (result == 0L) Admission.Allowed else {
+                        val pair = result as List<*>
+                        Admission.Limited(((pair[0] as Long) + 999) / 1000, (pair[1] as Long).toInt() - 1)
+                    }
                 } catch (_: JedisException) {
                     meters.counter("kronyka.admission.failure", "reason", "command").increment()
                     Admission.Unavailable
@@ -62,14 +74,27 @@ class RedisAdmission(settings: AdmissionSettings, private val meters: MeterRegis
     }
 
     override fun acquire(budgets: List<Budget>): Admission {
+        val started = System.nanoTime()
         val decision = dispatcher.submit(budgets)
+        duration.record(System.nanoTime() - started, TimeUnit.NANOSECONDS)
         val result = when (decision) {
             Admission.Allowed -> "allowed"
             Admission.Unavailable -> "unavailable"
-            is Admission.Limited -> "limited"
+            is Admission.Limited -> {
+                val quota = label(budgets[decision.budgetIndex])
+                meters.counter("kronyka.admission.limited", "quota", quota).increment()
+                "limited"
+            }
         }
-        meters.counter("kronyka.admission", "group", budgets.first().key, "result", result).increment()
+        meters.counter("kronyka.admission", "group", label(budgets.first()), "result", result).increment()
         return decision
+    }
+
+    // Never expose the identity suffix, even for ad hoc budgets.
+    private fun label(budget: Budget): String = when (val kind = budget.key.substringBefore(':')) {
+        "reader" -> "authenticated"
+        "auth", "login", "register", "read", "anonymous", "write", "ordinary", "writer" -> kind
+        else -> "unknown"
     }
 
     override fun close() {

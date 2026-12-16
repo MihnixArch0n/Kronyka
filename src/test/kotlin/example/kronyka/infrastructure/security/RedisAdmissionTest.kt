@@ -61,6 +61,30 @@ class RedisAdmissionTest {
         }
     }
 
+    @Test
+    fun `slowest depleted budget wins and policy order breaks ties without leaking identities`() {
+        RedisAdmission(settings, metrics).use { limiter ->
+            val groups = listOf("auth", "login", "register", "read", "anonymous", "reader", "write", "ordinary", "writer")
+            for (kind in groups) {
+                val budgets = listOf(Budget("$kind:private", Quota(1, 1)))
+                limiter.acquire(budgets) shouldBe Admission.Allowed
+                limiter.acquire(budgets) shouldBe Admission.Limited(1)
+                val label = if (kind == "reader") "authenticated" else kind
+                metrics.get("kronyka.admission.limited").tag("quota", label).counter().count() shouldBe 1.0
+            }
+            for (rate in listOf(1, 2)) {
+                val budgets = listOf(Budget("write:$rate", Quota(1, rate)), Budget("writer:$rate", Quota(1, 1)))
+                limiter.acquire(budgets) shouldBe Admission.Allowed
+                limiter.acquire(budgets) shouldBe Admission.Limited(1, rate - 1)
+            }
+            metrics.meters.flatMap { it.id.tags }.any { ":" in it.value || "private" in it.value } shouldBe false
+            metrics.get("kronyka.admission.limited").counters().sumOf { it.count() } shouldBe 11.0
+            metrics.get("kronyka.admission").tag("result", "limited").counters().sumOf { it.count() } shouldBe 11.0
+            metrics.get("kronyka.admission.duration").timer().count() shouldBe 22L
+            metrics.get("kronyka.admission.redis.duration").timer().count() shouldBe 22L
+        }
+    }
+
     private fun metersFor(reason: String) =
         metrics.get("kronyka.admission.failure").tag("reason", reason).counter().count()
 
@@ -93,7 +117,7 @@ class RedisAdmissionTest {
         val b = Budget("reader:b", Quota(1, 1))
         RedisAdmission(settings, metrics).use { limiter ->
             limiter.acquire(listOf(global, a)) shouldBe Admission.Allowed
-            limiter.acquire(listOf(global, a)) shouldBe Admission.Limited(1)
+            limiter.acquire(listOf(global, a)) shouldBe Admission.Limited(1, 1)
             limiter.acquire(listOf(global, b)) shouldBe Admission.Allowed
             limiter.acquire(listOf(global, a)) shouldBe Admission.Limited(1)
             Thread.sleep(1100)

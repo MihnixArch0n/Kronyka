@@ -83,6 +83,8 @@ internal class AdmissionDispatcher(
             } catch (failure: RuntimeException) {
                 // A partial write is ambiguous. Replaying a batch could debit a bucket twice.
                 val reason = failureReason(failure)
+                // Count transport failures once per pipeline, even after a caller's deadline.
+                meters.counter("kronyka.admission.pipeline.failure", "reason", reason).increment()
                 active.forEach { fail(it, reason) }
             } finally {
                 execution.record(System.nanoTime() - start, TimeUnit.NANOSECONDS)
@@ -91,14 +93,15 @@ internal class AdmissionDispatcher(
     }
 
     private fun failureReason(failure: RuntimeException): String {
-        for (cause in generateSequence<Throwable>(failure) { it.cause }) {
-            when (cause) {
-                is java.util.NoSuchElementException -> return "borrow"
-                is java.net.SocketTimeoutException -> return "socket_timeout"
-                is java.net.ConnectException -> return "connect"
-            }
+        val chain = generateSequence<Throwable>(failure) { it.cause }
+            .flatMap { sequenceOf(it) + it.suppressed.asSequence() }.toList()
+        return when {
+            chain.any { it is java.net.SocketTimeoutException } -> "socket_timeout"
+            chain.any { it is java.net.SocketException || it is java.net.UnknownHostException } -> "connect"
+            chain.any { it is java.util.NoSuchElementException } -> "borrow"
+            chain.any { it is redis.clients.jedis.exceptions.JedisConnectionException } -> "connect"
+            else -> "pipeline"
         }
-        return "pipeline"
     }
 
     override fun close() {

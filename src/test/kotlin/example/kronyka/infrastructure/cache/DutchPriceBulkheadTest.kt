@@ -247,6 +247,8 @@ class DutchPriceBulkheadTest {
         event("db_load") shouldBe 1
         reader.price(keys[1]) shouldBe terms.startPrice
         event("db_query") shouldBe 2
+        metrics.get("kronyka.dutch.price.batch.size").summary().totalAmount() shouldBe 2.0
+        metrics.get("kronyka.dutch.price.wait").tag("stage", "batch").timer().count() shouldBe 1L
     }
 
     @Test

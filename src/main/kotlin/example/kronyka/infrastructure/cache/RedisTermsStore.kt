@@ -4,6 +4,7 @@ import io.micrometer.core.instrument.MeterRegistry
 import kotlinx.serialization.json.Json
 import redis.clients.jedis.RedisClient
 import redis.clients.jedis.params.SetParams
+import redis.clients.jedis.exceptions.JedisConnectionException
 import redis.clients.jedis.exceptions.JedisException
 import kotlin.random.Random
 import kotlin.uuid.Uuid
@@ -36,6 +37,7 @@ internal class RedisTermsStore(
             }
         }
     } catch (failure: JedisException) {
+        recordFailure(failure)
         count("read_error")
         throw CacheReadUnavailable(failure)
     }
@@ -44,8 +46,17 @@ internal class RedisTermsStore(
         val ttl = settings.ttlSeconds - Random.nextLong(settings.jitterSeconds + 1)
         try {
             redis.set(key(id), Json.encodeToString(terms), SetParams.setParams().ex(ttl))
-        } catch (_: JedisException) {
+        } catch (failure: JedisException) {
+            recordFailure(failure)
             count("write_error")
+        }
+    }
+
+    private fun recordFailure(error: JedisException) {
+        val causes = generateSequence<Throwable>(error) { it.cause }
+        when {
+            causes.any { it is java.net.SocketTimeoutException } -> count("redis_timeout")
+            causes.any { it is JedisConnectionException } -> count("redis_connect")
         }
     }
 

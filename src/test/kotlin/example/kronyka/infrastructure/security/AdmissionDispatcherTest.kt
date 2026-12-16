@@ -121,6 +121,20 @@ class AdmissionDispatcherTest {
     }
 
     @Test
+    fun `connection failures and socket timeouts are measured once per failed batch`() {
+        val errors = listOf(java.net.SocketTimeoutException(), java.net.ConnectException())
+        val index = AtomicInteger()
+        AdmissionDispatcher(settings, meters) {
+            throw IllegalStateException("Redis transport failure", errors[index.getAndIncrement()])
+        }.use { dispatcher ->
+            for (reason in listOf("socket_timeout", "connect")) {
+                dispatcher.submit(budgets("a")) shouldBe Admission.Unavailable
+                meters.get("kronyka.admission.pipeline.failure").tag("reason", reason).counter().count() shouldBe 1.0
+            }
+        }
+    }
+
+    @Test
     fun `invalid pipeline settings fail fast`() {
         shouldThrow<IllegalArgumentException> { settings.copy(connections = 0) }
         shouldThrow<IllegalArgumentException> { settings.copy(batchSize = 0) }
