@@ -20,4 +20,8 @@ export REDIS_BIN_DIR="$redis_dir/src" NGINX_BIN="$nginx_bin"
 "$nginx_bin" -v
 "$K6_BIN" version
 "$JAVA_HOME/bin/java" -version
+if [[ ${1:-} == calibration ]]; then
+  shift
+  exec python3 "$here/profile/calibration.py" "$@"
+fi
 exec python3 "$here/profile/kaggle_v3.py" "$@"

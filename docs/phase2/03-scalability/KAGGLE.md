@@ -1,5 +1,8 @@
 # C06 on a private Kaggle CPU session
 
+For V3-only rate sweeps, fault probes and checkpoint recovery, follow the
+[calibration protocol](CALIBRATION.md) with an instrumented V3 JAR.
+
 ## Inputs
 
 Use JDK 25, the Gradle wrapper, Git and Python 3.12 or newer on the build host. Run from

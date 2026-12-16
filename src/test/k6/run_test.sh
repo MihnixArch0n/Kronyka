@@ -67,6 +67,7 @@ trap cleanup EXIT
       "${CLIENT_MODE:-shared}" "${BENCHMARK_ACTORS:-0}" "${CACHE_STATE:-empty}" "${KRONYKA_CACHE_DUTCHPRICE_ENABLED:-false}" "$LIMITER" "$BULKHEAD"
     printf 'work_seconds=%s\n' "${WORK_SECONDS:-0}"
     if [[ $scenario == login-spike ]]; then
+      if [[ -n ${CALIBRATION:-} ]]; then echo recovery=separate; fi
       printf 'login_rps=%s\nprice_rps=10\nlogin_vus=%s\nprice_vus=20\nrecovery_vus=6\nrecovery_rps=2\nrecovery_seconds=10\ndrain_seconds=12\n' "$LOGIN_RATE" "$LOGIN_VUS"
     fi
   fi

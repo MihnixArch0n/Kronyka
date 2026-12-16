@@ -70,7 +70,10 @@ def verify_cache(directory, state, count):
     # A miss may be counted again during the second lookup inside the single-flight loader.
     if state == "hot":
         return delta["hit"] == count and not any(delta[k] for k in delta if k != "hit")
-    return (state == "cold" and delta["db_load"] == count and delta["miss"] >= count
+    if state == "same":
+        return (1 <= delta["db_load"] <= 2 and delta["hit"] > 0 and delta["miss"] >= 1
+                and not delta["rejected"] and not delta["fallback_db_load"])
+    return (state in ("cold", "different") and delta["db_load"] == count and delta["miss"] >= count
             and not any(delta[k] for k in ("hit", "fallback_db_load", "rejected")))
 
 
@@ -110,7 +113,7 @@ def admission_delta(directory):
     return delta
 
 
-def sample_issues(directory, manifest, metrics):
+def sample_issues(directory, manifest, metrics, *, separate_recovery=False):
     """Catch interrupted traffic even when k6 only prints a JS error and exits zero."""
     errors = []
     def count(key):
@@ -151,7 +154,7 @@ def sample_issues(directory, manifest, metrics):
         target = (int(manifest["login_rps"]) + int(manifest["price_rps"])) * seconds
         if not target <= count("business_started") <= target + 2:
             errors.append("incomplete login or auction schedule")
-        if count("recovery_ok") not in (20, 21):
+        if not separate_recovery and count("recovery_ok") not in (20, 21):
             errors.append("incomplete recovery")
     if manifest.get("cache") == "true":
         errors.extend(price_diagnostics(directory)[1])

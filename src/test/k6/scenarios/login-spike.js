@@ -18,18 +18,24 @@ const scenarios = {
   prices: schedule('read', 10, 20, seconds),
   logins: schedule('authenticate', warm ? 2 : integer('LOGIN_RATE', 20, 1, 100), integer('LOGIN_VUS', 80, 1, 1000), seconds),
 };
-if (!warm) scenarios.recovery = schedule('authenticate', 2, 6, 10, seconds + 12);
-export const options = { scenarios, thresholds: warm ? thresholds :
-  {
-    ...thresholds, auction_ok: ['count>0'], login_ok: ['count>0'], recovery_ok: ['count>=20'],
-    'checks{phase:recovery}': ['rate==1'],
-  } };
+if (!warm && !__ENV.CALIBRATION) scenarios.recovery = schedule('authenticate', 2, 6, 10, seconds + 12);
+const recoveryChecks = { recovery_ok: ['count>=20'], 'checks{phase:recovery}': ['rate==1'] };
+export const options = __ENV.CALIBRATION === 'recovery' ? {
+  scenarios: { recovery: schedule('authenticate', 2, 6, 10) },
+  thresholds: { ...recoveryChecks, dropped_iterations: ['count==0'] },
+} : {
+  scenarios,
+  thresholds: warm ? thresholds : {
+    ...thresholds, auction_ok: ['count>0'], login_ok: ['count>0'],
+    ...(__ENV.CALIBRATION ? {} : recoveryChecks),
+  },
+};
 export function read() {
   const id = fixtureId('02', 1 + exec.scenario.iterationInTest % 4);
   reads.add(Number(attempt('price', () => price(id))));
 }
 export function authenticate() {
-  const buyer = 1 + exec.scenario.iterationInTest % 4;
+  const buyer = 1 + exec.scenario.iterationInTest % (__ENV.CALIBRATION ? 50 : 4);
   const recovery = exec.scenario.name === 'recovery';
   const spec = requestSpec('POST', '/auth/login', 'auth_login', {
     phase: recovery ? 'recovery' : 'work', payload: { username: 'bench_buyer_' + buyer, password },

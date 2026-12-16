@@ -26,7 +26,7 @@ VERSIONS = ("v0", "v1", "v2-single", "v2-dual", "v3-direct", "v3-cache", "v3-fin
 STORES = {"cache": (16379, "allkeys-lru"), "admission": (16380, "noeviction")}
 REJECTION_REASONS = ("flight_limit", "waiter_limit", "db_queue_full", "db_wait_timeout", "batch_timeout", "interrupted")
 PRICE_EVENTS = ("hit", "miss", "db_load", "fallback_db_load", "rejected", "coalesced", "wait_timeout",
-                "wait_fallback", "read_error", "write_error", "db_query", "batch_join", *REJECTION_REASONS)
+                "wait_fallback", "read_error", "write_error", "redis_timeout", "redis_connect", "db_query", "batch_join", *REJECTION_REASONS)
 PRICE_GAUGES = ("kronyka.dutch.price.db.active", "kronyka.dutch.price.db.waiting", "kronyka.dutch.price.flights")
 ADMISSION_FAILURES = ("borrow", "socket_timeout", "connect", "pipeline", "command",
                       "deadline", "queue_full", "closed", "interrupted")
@@ -197,11 +197,12 @@ def redis_stats(role, pid):
                                       "used_memory", "rejected_connections", "total_error_replies")}
 
 
-def actuator(state):
+def actuator(state, environment=None):
+    environment = os.environ if environment is None else environment
     if not state["management"]:
         return {}
     # Reuse one benchmark user across seed resets. Keep credentials out of all output directories.
-    token = Path(os.environ["BENCHMARK_V3_STATE"]).with_suffix(".jwt")
+    token = Path(environment["BENCHMARK_V3_STATE"]).with_suffix(".jwt")
     if not token.exists():
         auth = get(BASE + "/api/auth/login", data={"username": "bench_seller", "password": "KronykaLocalBenchmark42"})
         token.touch(mode=0o600)
@@ -218,6 +219,9 @@ def actuator(state):
     metrics.extend("kronyka.admission.failure?tag=reason:" + key for key in ADMISSION_FAILURES)
     metrics.extend(("kronyka.admission.queue.depth", "kronyka.admission.queue.wait",
                     "kronyka.admission.pipeline.size", "kronyka.admission.pipeline.time"))
+    if environment.get("CALIBRATION"):
+        from calibration_report import EXTRA_METRICS
+        metrics.extend(EXTRA_METRICS)
     for port in state["management"]:
         root = f"http://127.0.0.1:{port}/actuator/metrics"
         names = set(get(root, jwt)["names"])
@@ -264,6 +268,14 @@ def snapshot(phase, directory):
             time.sleep(2)
         output(DB, "psql", "-c", "SELECT pg_stat_statements_reset()")
     info = {r: redis_stats(r, p) for r, p in stores.items()}
+    if os.getenv("CALIBRATION"):
+        from calibration_report import store_counters
+        for role in stores:
+            info[role].update(store_counters(redis(role, "INFO", "commandstats")))
+        if phase == "after":
+            queries = output(DB, "psql", "-Atc", "SELECT coalesce(sum(calls),0) FROM pg_stat_statements "
+                             "WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())")
+            (directory / "queries.txt").write_text(queries)
     (directory / f"redis-{phase}.json").write_text(json.dumps(info, indent=2))
     (directory / f"actuator-{phase}.json").write_text(json.dumps(actuator(state), indent=2))
 
@@ -347,7 +359,8 @@ def timed(directory, scenario):
             log_row(samples, round(time.monotonic() - start, 3), "cgroup", int(memory.read_text()) // 1024, "-")
 
     observed = set()
-    verify_ips = os.getenv("CLIENT_MODE") == "anonymous" and "admission" in state["stores"]
+    ip_group = "login" if scenario == "login-spike" and os.getenv("CALIBRATION") else "anonymous"
+    verify_ips = (os.getenv("CLIENT_MODE") == "anonymous" or ip_group == "login") and "admission" in state["stores"]
     sample()
     with (directory.parent / "locks" / (directory.name + ".csv")).open("w") as locks, \
             (directory / "k6.log").open("w") as log:
@@ -359,15 +372,28 @@ def timed(directory, scenario):
             with sp.Popen(cmd, stdout=log, stderr=sp.STDOUT) as k6:
                 roles["k6"] = k6.pid
                 next_metrics = 2
+                next_ips = 1 if ip_group == "login" else 2
                 while k6.poll() is None:
                     sample()
                     elapsed = time.monotonic() - start
+                    if os.getenv("CALIBRATION"):
+                        from calibration_report import guard
+                        reason = guard(directory, elapsed)
+                        if reason:
+                            (directory / "aborted.txt").write_text(reason)
+                            stop(k6)
+                            break
+                    # Login keys can expire before the next five-second actuator sample.
+                    if verify_ips and elapsed >= next_ips:
+                        try:
+                            keys = redis("admission", "--scan", "--pattern", f"*:{ip_group}:*")
+                            observed.update(k.rsplit(":", 1)[-1] for k in keys.splitlines())
+                        except (OSError, sp.SubprocessError) as error:
+                            log_row(directory / "scan-errors.tsv", elapsed, type(error).__name__)
+                        next_ips = elapsed + (1 if ip_group == "login" else 5)
                     if elapsed >= next_metrics:
                         try:
                             values = actuator(state)
-                            if verify_ips:
-                                keys = redis("admission", "--scan", "--pattern", "*:anonymous:*")
-                                observed.update(k.rsplit(":", 1)[-1] for k in keys.splitlines())
                         except (OSError, ValueError) as error:
                             values = {"sampling_error": str(error)}
                         with (directory / "gauges.jsonl").open("a") as stream:
@@ -410,13 +436,14 @@ def sample_locks(file):
     return proc
 
 @contextmanager
-def start(version, label, folder, state, manifest):
+def start(version, label, folder, state, manifest, *, flags=None):
     procs, stores = {}, {}
-    dual = version == "v2-dual" or version.startswith("v3")
-    cache, limiter, bulkhead = FLAGS.get(version, (False, False, False))
+    calibration = version.startswith("calibration-")
+    dual = version == "v2-dual" or version.startswith("v3") or calibration
+    cache, limiter, bulkhead = flags if calibration else FLAGS.get(version, (False, False, False))
     legacy = version == "v0"
     pool = 5 if dual else 10
-    ref = version.split("-")[0]
+    ref = "v3" if calibration else version.split("-")[0]
     commit = manifest["jars"][ref]["commit"]
     app = ROOT / "jars" / (ref + ".jar")
     profile = "default" if legacy else "benchmark"
@@ -426,7 +453,7 @@ def start(version, label, folder, state, manifest):
         SPRING_EXPOSED_GENERATE_DDL=str(legacy).lower(), BENCHMARK_DB_POOL_SIZE=str(pool),
         APP_DB_POOL_SIZE="5x2" if dual else "10", BULKHEAD=str(bulkhead).lower(), LIMITER=str(limiter).lower(),
         HEALTH_URL="http://127.0.0.1:" + ("9092" if dual else "9091") + "/actuator/health")
-    if version in FLAGS:
+    if calibration or version in FLAGS:
         env.update(KRONYKA_CACHE_DUTCHPRICE_ENABLED=str(cache).lower(), KRONYKA_CACHE_TERMINAL_ENABLED="false",
             KRONYKA_CACHE_DUTCHPRICE_HOST="127.0.0.1", KRONYKA_CACHE_DUTCHPRICE_PORT="16379",
             KRONYKA_CACHE_DUTCHPRICE_NAMESPACE=label, KRONYKA_CACHE_DUTCHPRICE_TTLSECONDS="600",
@@ -502,9 +529,10 @@ def measure(folder, version, label, workload, env):
     print(now(), run_id, "exit", result.returncode, flush=True)
     if result.returncode not in (0, 99):
         raise RuntimeError(f"Execution failed for {run_id}. Inspect console/{run_id}.log")
+    return result.returncode
 
 
-def redis_recovery(label, folder, env, procs):
+def redis_recovery(label, folder, env, procs, diagnostics=None):
     # Run outside timed workloads, against only the two disposable child processes.
     state = json.loads(Path(env["BENCHMARK_V3_STATE"]).read_text())
     route = BASE + "/api/auctions/00000000-0000-4000-8000-020000000001/price"
@@ -524,6 +552,9 @@ def redis_recovery(label, folder, env, procs):
             results = list(executor.map(lambda _: request(), range(count)))
         events.extend(dict(role=role, phase=phase, **r) for r in results)
         (folder / f"{label}-redis-recovery.json").write_text(json.dumps(events, indent=2))
+        if diagnostics is not None:
+            path = diagnostics / f"{role}-{phase}.json"
+            path.write_text(json.dumps(actuator(state, env)))
         if any(r["result"] != expected for r in results):
             raise RuntimeError(f"Redis probe failed: {role} {phase}")
 
@@ -582,6 +613,26 @@ def archive(folder, work):
         print(name, (work / name).stat().st_size, flush=True)
 
 
+def configure(folder, state, manifest, quick):
+    for key in ("CALIBRATION", "K6_LOCAL_IPS", "CLIENT_MODE", "BENCHMARK_ACTORS", "CACHE_STATE", "FIXTURE_COUNT", "BACKLOG",
+                "MAX_VUS", "VUS", "ARRIVAL_RATE", "LOAD_MODEL", "RAMP", "DATASET_SIZE", "WORK_SECONDS",
+                "LOGIN_RATE", "LOGIN_VUS", "SPIKE_WARMUP", "RACE_BUYERS", "COMMIT_WINDOW_MS", "REVEAL_WINDOW_MS", "SETTLEMENT_WAIT_MS"):
+        os.environ.pop(key, None)
+    for child in ("console", "locks"):
+        (folder / child).mkdir(exist_ok=True)
+    shutil.copyfile(ROOT / "inputs.json", folder / "inputs.json")
+    (folder / "nginx.conf").write_text(nginx_config(state))
+    os.environ.update(BENCHMARK_DB_BACKEND="native", BENCHMARK_DB_PORT="55432",
+        BENCHMARK_DB_DIR=str(state / "pgdata"), BASE_URL=BASE, C06="1", OUTPUT_DIR=str(folder),
+        TOOLING_COMMIT=manifest["jars"]["v3"]["commit"], TOOLING_SHA256=sha(ROOT / "inputs.json"),
+        SPRING_DATASOURCE_URL="jdbc:postgresql://127.0.0.1:55432/kronyka_benchmark",
+        SPRING_DATASOURCE_USERNAME="kronyka", SPRING_DATASOURCE_PASSWORD="kronyka_local",
+        JWT_SECRET=secrets.token_hex(32), SERVER_ADDRESS="127.0.0.1", MANAGEMENT_SERVER_ADDRESS="127.0.0.1",
+        KRONYKA_AUCTION_SETTLEMENT_ENABLED="true", KRONYKA_AUCTION_SETTLEMENT_FIXED_DELAY_MS="5000",
+        KRONYKA_AUCTION_SETTLEMENT_BATCH_SIZE="50", APP_SETTLEMENT_BATCH_SIZE="50", APP_SETTLEMENT_DELAY_MS="5000",
+        HOT_PERCENT="80", REQUEST_TIMEOUT="10s", WARMUP_SECONDS="10" if quick else "30", DURATION="20s" if quick else "60s")
+
+
 def main():
     suite = os.getenv("BENCHMARK_SUITE", "full")
     if suite not in ("quick", "full"):
@@ -597,23 +648,7 @@ def main():
     state.chmod(0o755)
     folder = Path(tempfile.mkdtemp(prefix="kronyka-c06-results.", dir=work))
     print("Checkpoint directory", folder, flush=True)
-    for key in ("K6_LOCAL_IPS", "CLIENT_MODE", "BENCHMARK_ACTORS", "CACHE_STATE", "FIXTURE_COUNT", "BACKLOG",
-                "MAX_VUS", "VUS", "ARRIVAL_RATE", "LOAD_MODEL", "RAMP", "DATASET_SIZE", "WORK_SECONDS",
-                "LOGIN_RATE", "LOGIN_VUS", "SPIKE_WARMUP", "RACE_BUYERS", "COMMIT_WINDOW_MS", "REVEAL_WINDOW_MS", "SETTLEMENT_WAIT_MS"):
-        os.environ.pop(key, None)
-    for child in ("console", "locks"):
-        (folder / child).mkdir()
-    shutil.copyfile(ROOT / "inputs.json", folder / "inputs.json")
-    (folder / "nginx.conf").write_text(nginx_config(state))
-    os.environ.update(BENCHMARK_DB_BACKEND="native", BENCHMARK_DB_PORT="55432",
-        BENCHMARK_DB_DIR=str(state / "pgdata"), BASE_URL=BASE, C06="1", OUTPUT_DIR=str(folder),
-        TOOLING_COMMIT=manifest["jars"]["v3"]["commit"], TOOLING_SHA256=sha(ROOT / "inputs.json"),
-        SPRING_DATASOURCE_URL="jdbc:postgresql://127.0.0.1:55432/kronyka_benchmark",
-        SPRING_DATASOURCE_USERNAME="kronyka", SPRING_DATASOURCE_PASSWORD="kronyka_local",
-        JWT_SECRET=secrets.token_hex(32), SERVER_ADDRESS="127.0.0.1", MANAGEMENT_SERVER_ADDRESS="127.0.0.1",
-        KRONYKA_AUCTION_SETTLEMENT_ENABLED="true", KRONYKA_AUCTION_SETTLEMENT_FIXED_DELAY_MS="5000",
-        KRONYKA_AUCTION_SETTLEMENT_BATCH_SIZE="50", APP_SETTLEMENT_BATCH_SIZE="50", APP_SETTLEMENT_DELAY_MS="5000",
-        HOT_PERCENT="80", REQUEST_TIMEOUT="10s", WARMUP_SECONDS="10" if quick else "30", DURATION="20s" if quick else "60s")
+    configure(folder, state, manifest, quick)
     log_row(folder / "runs.tsv", "label", "version", "workload", "scenario", "exit_code",
             "db_before(deadlocks,commits,rollbacks)", "db_after")
     log_row(folder / "apps.tsv", "label", "role", "pid", "commit", "port", "pool", "command")

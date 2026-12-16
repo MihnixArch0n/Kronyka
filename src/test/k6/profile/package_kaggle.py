@@ -48,6 +48,8 @@ def inputs():
                  "profile/kaggle_tools.sh", "profile/kaggle_v3.py", "profile/summary.py",
                  "profile/compare_versions.py", "profile/c06_report.py", "profile/check_c06.py"]:
         yield K6 / path
+    for name in ("calibration.py", "calibration_report.py"):
+        yield K6 / "profile" / name
     for folder in ("lib", "scenarios"):
         yield from sorted((K6 / folder).glob("*.js"))
     for path in ("db/migrations/001_baseline.sql", "db/migrations/002_auction_pagination.sql",
