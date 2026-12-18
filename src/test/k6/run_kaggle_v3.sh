@@ -13,7 +13,8 @@ if ! [[ -x $redis_dir/src/redis-server && -x $redis_dir/src/redis-cli ]]; then
   download https://download.redis.io/releases/redis-7.4.2.tar.gz "$tools_dir/redis.tar.gz" \
     4ddebbf09061cbb589011786febdb34f29767dd7f89dbe712d2b68e808af6a1f
   tar -xzf "$tools_dir/redis.tar.gz" -C "$tools_dir"
-  make -s -C "$redis_dir" -j2 MALLOC=libc OPTIMIZATION=-O2 redis-server redis-cli
+  # Both top-level targets rebuild shared dependencies in the same directory.
+  make -s -C "$redis_dir" -j1 MALLOC=libc OPTIMIZATION=-O2 redis-server redis-cli
 fi
 export REDIS_BIN_DIR="$redis_dir/src" NGINX_BIN="$nginx_bin"
 "$REDIS_BIN_DIR/redis-server" --version | grep -F 'v=7.4.2 '
