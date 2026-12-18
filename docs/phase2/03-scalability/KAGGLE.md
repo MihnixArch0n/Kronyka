@@ -13,9 +13,11 @@ python src/test/k6/profile/package_kaggle.py
 python -m unittest discover -s src/test/k6/profile
 ```
 
-The default V3 application pin reproduces the historical build listed below.
-To include the price admission fix after committing it, run
-`python src/test/k6/profile/package_kaggle.py --v3-ref HEAD` or specify its commit.
+The default V3 application pin matches Phase 4. The runner applies the
+[Phase 5 profile](PHASE5.md) to V3 only. It includes the profile in the tooling
+hash and records its values in the results. Remove any earlier notebook overrides
+such as `SPRING_APPLICATION_JSON` before running. For another application revision,
+run `python src/test/k6/profile/package_kaggle.py --v3-ref HEAD` or specify its commit.
 The packager resolves that revision for every V3 mode and prints the full SHA.
 Uncommitted application changes are excluded. Record the resolved SHA with the
 results and use the same ref when reusing jars.
@@ -74,11 +76,11 @@ The SQL seed reuses auction IDs, so resets clear disposable state between runs.
 | v1 | `64f0d0a` | 1 | off | off | off |
 | v2-single | `a7175bb` | 1 | off | off | off |
 | v2-dual | `a7175bb` | 2 | off | off | off |
-| v3-direct | `164342b` | 2 | off | off | off |
-| v3-cache | `164342b` | 2 | on | off | off |
-| v3-limiter | `164342b` | 2 | on | on | off |
-| v3-bulkhead | `164342b` | 2 | on | off | on |
-| v3-final | `164342b` | 2 | on | on | on |
+| v3-direct | `f405372` | 2 | off | off | off |
+| v3-cache | `f405372` | 2 | on | off | off |
+| v3-limiter | `f405372` | 2 | on | on | off |
+| v3-bulkhead | `f405372` | 2 | on | off | on |
+| v3-final | `f405372` | 2 | on | on | on |
 
 V3-direct includes the Dutch post-lock deadline fix. Compare it with V3-cache to
 isolate caching. All dual modes share the same local adaptation of the V3 gateway

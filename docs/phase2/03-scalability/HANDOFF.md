@@ -12,6 +12,9 @@ Supply a fresh deployment password and a separate JWT secret. For a persistent e
 inject the same saved secrets on each start and both replicas. Never use the dev profile
 for a cluster. Only the gateway should accept client connections.
 
+For the four-CPU [Phase 5 experiment](PHASE5.md), add `--env-file deploy/v3/phase5.env`
+after `docker compose` in the function below. The table describes the base deployment.
+
 ```bash
 export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
 export JWT_SECRET="$(openssl rand -hex 32)"

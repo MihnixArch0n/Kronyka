@@ -16,7 +16,7 @@ COMMITS = {
     "v0": "12b4314157a22f0b18f1a0931a61eac363e23cce",
     "v1": "64f0d0a42ec5cb4cb5c8d50adf305a744498acb9",
     "v2": "a7175bbda1fedeca4cb808a0523914b87ff08b8a",
-    "v3": "164342b758ff819475ca5479a4b872e177dd258c",
+    "v3": "f4053720beefd4d6bd39ed3c9261ec115217c5a4",
 }
 
 
@@ -44,6 +44,7 @@ def build(version, commit, offline):
 
 
 def inputs():
+    yield ROOT / "deploy/v3/phase5.env"
     for path in ["run_kaggle_v3.sh", "run_test.sh", "seed/reset.sql", "seed/benchmark-db.sh",
                  "profile/kaggle_tools.sh", "profile/kaggle_v3.py", "profile/summary.py",
                  "profile/compare_versions.py", "profile/c06_report.py", "profile/check_c06.py"]:

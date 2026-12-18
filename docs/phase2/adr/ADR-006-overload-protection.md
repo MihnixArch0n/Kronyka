@@ -2,6 +2,9 @@
 
 Implemented locally for two V2 replicas. Rates are provisional for release.
 
+The table below records the base policy. The [Phase 5 benchmark profile](../03-scalability/PHASE5.md)
+uses the measured four-CPU topology and keeps the same individual limits and burst sizes.
+
 ## Context and decision
 
 Login CPU spikes can delay otherwise independent auction reads. A token bucket bounds

@@ -8,10 +8,11 @@ available through the same bootstrap without the `calibration` argument.
 
 ## Preparing a run
 
-After committing the instrumented application, build the [private package](KAGGLE.md)
-with `python src/test/k6/profile/package_kaggle.py --v3-ref HEAD`. Keep the printed
-digest and the exact bundle for every resume. The historical default JAR lacks quota
-instrumentation. Calibration checks the artifact hashes and rejects that JAR.
+Build the [private package](KAGGLE.md) with `python src/test/k6/profile/package_kaggle.py`.
+The current pin includes quota instrumentation. Calibration records the [Phase 5](PHASE5.md)
+settings in the plan. Keep the printed digest and exact bundle for every resume.
+An older JAR without quota instrumentation fails validation. Use the archived inputs
+for a historical run. A new profile requires a fresh directory.
 Use the hash verification and extraction steps in the private CPU notebook instructions.
 Inside the temporary extraction context, replace the comparison invocation with
 

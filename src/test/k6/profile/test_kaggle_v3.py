@@ -10,12 +10,38 @@ import unittest
 from unittest.mock import patch
 
 import kaggle_v3 as runner
+import package_kaggle
 import check_c06
 import c06_report
 import summary
 
 
 class KaggleRunnerTest(unittest.TestCase):
+    def test_phase5_profile_is_packaged_and_binds_complete_buckets(self):
+        profile = runner.ROOT / "deploy/v3/phase5.env"
+        self.assertIn(profile, package_kaggle.inputs())
+        self.assertEqual(runner.tuning(runner.ROOT), {
+            "KRONYKA_ADMISSION_READ_BURST": "500",
+            "KRONYKA_ADMISSION_READ_PERSECOND": "300",
+            "KRONYKA_ADMISSION_WRITE_BURST": "100",
+            "KRONYKA_ADMISSION_WRITE_PERSECOND": "100",
+            "KRONYKA_ADMISSION_ORDINARY_BURST": "60",
+            "KRONYKA_ADMISSION_ORDINARY_PERSECOND": "60",
+            "KRONYKA_AUTH_BCRYPTBULKHEAD_MAXCONCURRENT": "2",
+        })
+
+    def test_phase5_rejects_partial_duplicate_and_unrelated_properties(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root / "deploy/v3/phase5.env"
+            profile.parent.mkdir(parents=True)
+            valid = (runner.ROOT / "deploy/v3/phase5.env").read_text()
+            for invalid in (valid.replace("V3_READ_BURST=500", ""), valid + "\nV3_PERMITS=1",
+                            valid + "\nJWT_SECRET=x", valid.replace("V3_PERMITS=2", "V3_PERMITS=0")):
+                profile.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    runner.tuning(root)
+
     def test_admission_unavailable_is_not_an_expected_rate_limit(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -39,6 +39,30 @@ FLAGS = {
 }
 
 
+def tuning(root):
+    """Translate the same four-CPU Compose overrides for the native JVMs."""
+    keys = {
+        "V3_READ_BURST": "KRONYKA_ADMISSION_READ_BURST",
+        "V3_WRITE_BURST": "KRONYKA_ADMISSION_WRITE_BURST",
+        "V3_ORDINARY_BURST": "KRONYKA_ADMISSION_ORDINARY_BURST",
+        "V3_READ_RATE": "KRONYKA_ADMISSION_READ_PERSECOND",
+        "V3_WRITE_RATE": "KRONYKA_ADMISSION_WRITE_PERSECOND",
+        "V3_ORDINARY_RATE": "KRONYKA_ADMISSION_ORDINARY_PERSECOND",
+        "V3_PERMITS": "KRONYKA_AUTH_BCRYPTBULKHEAD_MAXCONCURRENT",
+    }
+    values = {}
+    for line in (root / "deploy/v3/phase5.env").read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        name, _, value = line.partition("=")
+        if name not in keys or keys[name] in values or not value.isdecimal() or int(value) < 1:
+            raise ValueError(f"Invalid Phase 5 setting: {name}")
+        values[keys[name]] = value
+    if len(values) != len(keys):
+        raise ValueError("Incomplete Phase 5 configuration")
+    return values
+
+
 def now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -460,8 +484,8 @@ def start(version, label, folder, state, manifest, *, flags=None):
             KRONYKA_CACHE_DUTCHPRICE_JITTERSECONDS="60", KRONYKA_ADMISSION_NAMESPACE=label,
             KRONYKA_ADMISSION_ENABLED=env["LIMITER"], KRONYKA_ADMISSION_TRUSTEDPROXIES_0="127.0.0.1",
             KRONYKA_ADMISSION_HOST="127.0.0.1", KRONYKA_ADMISSION_PORT="16380",
-            KRONYKA_AUTH_BCRYPTBULKHEAD_ENABLED=env["BULKHEAD"], KRONYKA_AUTH_BCRYPTBULKHEAD_MAXCONCURRENT="1",
-            KRONYKA_AUTH_BCRYPTBULKHEAD_WAITTIMEOUT="100ms")
+            KRONYKA_AUTH_BCRYPTBULKHEAD_ENABLED=env["BULKHEAD"],
+            KRONYKA_AUTH_BCRYPTBULKHEAD_WAITTIMEOUT="100ms", **tuning(ROOT))
 
     def launch(role, command, port, management=None):
         extra = {"SERVER_PORT": str(port), "MANAGEMENT_SERVER_PORT": str(management)} if management else {}
@@ -621,6 +645,7 @@ def configure(folder, state, manifest, quick):
     for child in ("console", "locks"):
         (folder / child).mkdir(exist_ok=True)
     shutil.copyfile(ROOT / "inputs.json", folder / "inputs.json")
+    shutil.copyfile(ROOT / "deploy/v3/phase5.env", folder / "phase5.env")
     (folder / "nginx.conf").write_text(nginx_config(state))
     os.environ.update(BENCHMARK_DB_BACKEND="native", BENCHMARK_DB_PORT="55432",
         BENCHMARK_DB_DIR=str(state / "pgdata"), BASE_URL=BASE, C06="1", OUTPUT_DIR=str(folder),
@@ -659,6 +684,8 @@ def main():
     plan = {v: [name for name, _, _ in cases[v]] for v in versions}
     (folder / "plan.json").write_text(json.dumps(plan, indent=2))
     with session.open("w") as info:
+        for name, value in tuning(ROOT).items():
+            print(f"{name}={value}", file=info)
         for key, val in dict(protocol=3, suite=suite, rounds=rounds, versions=" ".join(versions), started_at=now(),
                 expected_runs=expected, nproc=output("nproc"), single_jvm="-Xms256m -Xmx1024m", single_pool=10,
                 dual_jvm="-XX:+UseG1GC -Xms128m -Xmx512m", dual_pool=5, settlement_workers="one per JVM",

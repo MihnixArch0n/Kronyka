@@ -301,7 +301,8 @@ def main():
             parser.error("The V3 JAR lacks quota metrics. Package the instrumented application with --v3-ref HEAD")
     root = Path(os.environ.get("KAGGLE_WORK_DIR", "/kaggle/working")).resolve() / "calibration-results"
     root.mkdir(parents=True, exist_ok=True)
-    plan = dict(rates=RATES, quick=args.quick, groups=args.groups, modes=args.modes, flags=MODES, application=manifest["jars"]["v3"],
+    plan = dict(rates=RATES, quick=args.quick, groups=args.groups, modes=args.modes, flags=MODES,
+                tuning=k.tuning(k.ROOT), application=manifest["jars"]["v3"],
                 tooling_sha256=hashlib.sha256(json.dumps(manifest["files"], sort_keys=True).encode()).hexdigest())
     progress = checkpoint(root, json.loads(json.dumps(plan)), args.resume)
     for group in RATES:

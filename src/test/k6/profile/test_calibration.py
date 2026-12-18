@@ -93,7 +93,7 @@ class CalibrationTest(unittest.TestCase):
     def test_portable_checkpoint_requires_identical_application_tooling_and_results(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            plan = dict(application="a", tooling_sha256="b")
+            plan = dict(application="a", tooling_sha256="b", tuning=runner.tuning(runner.ROOT))
             self.assertEqual(cal.checkpoint(root, plan, False), {})
             result = root / "read-heavy" / "result.json"
             result.parent.mkdir()
