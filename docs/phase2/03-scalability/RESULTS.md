@@ -1,7 +1,8 @@
 # V3 verification and measurements
 
 The [December 14 Kaggle baseline](evidence/kaggle-2026-12-14-pre-fix/RESULTS.md)
-records the first full V3 run before workload corrections. V3 acceptance remains open.
+records the first full V3 run before workload corrections. See the
+[Phase 7 acceptance report](kaggle-phase7-2026-12-19/RESULTS.md) for the calibrated comparison.
 
 The measurements below concern local integration on December 13, 2026 in Vietnam.
 The [handoff](HANDOFF.md) gives the run commands.

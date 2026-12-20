@@ -1,7 +1,7 @@
 # ADR-005 · Cache immutable auction inputs and optional terminal details
 
-Implemented locally against [B06 v0.2](../02-reliability/NOTIFICATION-CONTRACT.md).
-Release review is pending.
+**Implemented and verified for the four-CPU benchmark.** The integration uses
+[B06 v0.2](../02-reliability/NOTIFICATION-CONTRACT.md).
 
 ## Context and decision
 
@@ -104,5 +104,23 @@ do not bound total HTTP latency. The 540–600 s retention window keeps the smal
 hot set across repeated reads with staggered expiry. It has no role in phase
 correctness and remains tunable pending representative traffic. Monitor Redis
 `expired_keys` and `evicted_keys` separately from explicit invalidations.
+
+## Retention decision and operating evidence
+
+Keep the 600 s ceiling and subtract up to 60 s per write. The shortest
+retention exceeds the 30 s warm-up and 60 s work window, so normally a reused
+key survives the measurement. Spreading expiration reduces synchronized misses
+when many auctions are seeded together. The ceiling limits idle retention.
+This is a conservative operating choice. No experiment established an optimal
+TTL or measured reuse over a full day. Revisit with key reuse intervals,
+evictions, memory and database load before changing it.
+
+In [Phase 4](../03-scalability/kaggle-calibration-2026-12-17/RESULTS.md) at
+500 GET/s, repeating a single key needed a median two database loads per run
+with caching. Unique keys required 30,001. Their P95 rose from 3.15 to 3.96 ms.
+Increasing retention would not help one-time lookups. Keep the optional detail
+cache off. PostgreSQL-only reads remain the rollback path. The two cache
+outages induced 16 failed Redis operations but only five fallback loads.
+Keep timeouts and queue limits at the [reviewed values](../03-scalability/PHASE5.md).
 
 See [cache measurements](../../DUTCH_PRICE_CACHE.md) and [verification](../03-scalability/QA.md).

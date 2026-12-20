@@ -1,6 +1,7 @@
 # ADR-006 · Admission and authentication isolation
 
-Implemented locally for two V2 replicas. Rates are provisional for release.
+**Implemented and verified on two replicas sharing four CPUs.** Capacity on
+other machines requires a new measurement.
 
 The table below records the base policy. The [Phase 5 benchmark profile](../03-scalability/PHASE5.md)
 uses the measured four-CPU topology and keeps the same individual limits and burst sizes.
@@ -102,5 +103,29 @@ The permits cover BCrypt only. No JDBC transaction surrounds the wait.
 These settings are starting values for the measured local topology. Keep monitoring
 per-operation wait, waiting, active, execution, rejected and per-group admission counters.
 No JWT parsing shortcut was introduced.
+
+## Calibrated policy and alternatives
+
+Use the [checked profile](../../../deploy/v3/phase5.env) on the benchmark host.
+Keep all burst sizes and individual quotas above. Raise shared read refill from
+250 to 300/s, write from 50 to 100/s and ordinary from 30 to 60/s. The latter
+leaves 40/s for deadline operations under sustained ordinary traffic. It cannot
+guarantee a particular bid. Shared NAT and account farming remain limitations.
+Raising individual limits would weaken fairness without addressing the global
+rejections measured in [Phase 4](../03-scalability/kaggle-calibration-2026-12-17/RESULTS.md).
+The local 400/s candidate passed only two of four attempts. The 300/s candidate
+passed four. Keep admission isolated from cache eviction. Local fallback buckets
+could double the budget and allow one client to exploit failover.
+
+Keep 15 auth requests/s and allow two simultaneous hashes per JVM with a 100 ms
+wait. With quotas off at 20 logins/s, two slots removed 24 busy responses over
+four runs and reduced median login P95 from 179.47 to 104.07 ms. Four simultaneous
+hashes can occupy the entire host. More permits or a longer backlog risk starving
+auction requests. Preserve the encoder strength. With both controls enabled at
+40 offered logins/s, [Phase 6](../03-scalability/kaggle-phase6-2026-12-18/RESULTS.md)
+recorded 31 busy responses across four runs versus 87 before tuning. Login P99
+rose from 188.90 to 213.23 ms while auction price goodput held at 10.02/s.
+Track 429, 503/1009 and 503/1011 independently. Recalibrate if the number of
+replicas or the CPU allocation changes.
 
 See [BCrypt settings](../../BCRYPT_BULKHEAD.md) and [verification](../03-scalability/QA.md).

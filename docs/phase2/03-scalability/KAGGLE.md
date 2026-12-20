@@ -1,5 +1,42 @@
 # C06 on a private Kaggle CPU session
 
+## Reproduce Phase 7
+
+Use the [Phase 7 results](kaggle-phase7-2026-12-19/RESULTS.md) and the matching
+private version 1 notebook outputs for exact replay. The input is the four-JAR
+bundle from Phase 6. Verify its SHA-256 against `BUNDLE` in
+[phase7.py](../../../src/test/k6/profile/phase7.py). A fresh build can have a
+different digest. Review all JAR and file hashes before pinning a new bundle.
+
+For each family create a separate private CPU notebook with Internet access,
+attach only the approved private input, paste the driver source and append
+`run("core")`, `run("scale")` or `run("login")`. The driver checks the four-CPU
+and 30 GiB cgroup limits. Each session rotates the participating versions over
+three full rounds. Core and scale partition all 106 protocol 3 cases. Login
+adds 18 cases per round with 20 configured source addresses. Compare versions
+within a family. Keep the single-source auth and multi-source experiments separate.
+
+Download the complete output for each family. Retain the original split archives
+privately. Run the following in a fresh location for each family, substituting its
+name for core. Scratch must be absent before extraction.
+
+```sh
+python src/test/k6/profile/audit_phase7.py exports/core scratch/core reports/core
+# After auditing all three families
+python src/test/k6/profile/aggregate_phase7.py reports
+```
+
+Inspect exit.txt, the audit, the recorded order and the individual threshold
+outcomes. The audit streams the raw archive, checks part hashes and decompresses
+each k6 stream. The scratch directory holds metadata and summaries. To recompute
+from raw data, concatenate each archive's numbered parts in ascending order,
+then extract the raw tarball into the corresponding scratch directory and run
+the summary and comparison commands below. The standalone check_c06 command
+expects an unsplit matrix. Use the family audit for Phase 7. Never combine
+partial rounds from different families to reach three valid runs.
+
+## Single-session runner
+
 For V3-only rate sweeps, fault probes and checkpoint recovery, follow the
 [calibration protocol](CALIBRATION.md) with an instrumented V3 JAR.
 

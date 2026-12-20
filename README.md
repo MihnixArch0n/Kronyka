@@ -69,9 +69,9 @@ The [local V3 deployment](docs/phase2/03-scalability/HANDOFF.md) runs two JVMs b
 * Transactional use cases coordinate purchases, commitments, reveals and settlement in PostgreSQL. A losing purchase returns 409. Only committed changes reach the B06 consumer.
 * Redis token buckets protect login, registration, reads and writes. A per-process BCrypt semaphore limits authentication CPU. Quota rejection returns 429 with `Retry-After`. Dependency and local capacity failures return 503.
 
-See the [architecture and stage summary](docs/phase2/FINAL_REPORT.md), [local checks and measurements](docs/phase2/03-scalability/RESULTS.md) and [deployment guide](docs/DEPLOYMENT.md). A fixed-machine V3 benchmark and a release tag are pending.
+See the [architecture and stage summary](docs/phase2/FINAL_REPORT.md), [local checks and measurements](docs/phase2/03-scalability/RESULTS.md), [Kaggle comparison and exclusions](docs/phase2/03-scalability/kaggle-phase7-2026-12-19/RESULTS.md) and [deployment guide](docs/DEPLOYMENT.md). The release tag remains pending.
 
-The local Gradle suite passed 328 tests in each cache mode, including 83 PostgreSQL executions. Across three matched two-node repetitions, cache-only reduced median auction SELECTs from 982 to 262 and read P95 from 5.25 to 4.68 ms. With shared admission and BCrypt isolation enabled, read P95 was 5.97 ms. The [local comparison](docs/phase2/03-scalability/COMPARISON.md) uses four Dutch auctions and a separate login stream.
+The [final regression](docs/phase2/03-scalability/QA.md) passed all 358 tests in each cache mode, including 89 PostgreSQL tests. On Kaggle, caching alone reduced P95 by 2.51% on the read-heavy workload and 29.90% on warm Dutch price reads. Cold price reads were slower. V3 Final sustained 50 reads/s in the read-heavy test but missed the mixed workload thresholds at 500 and 1,000 virtual users.
 
 ---
 

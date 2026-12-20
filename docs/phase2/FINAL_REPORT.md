@@ -1,4 +1,4 @@
-# Phase 2 report for local integration
+# Phase 2 integration and benchmark report
 
 ## Scope and sources
 
@@ -7,8 +7,8 @@ horizontal deployment and overload while preserving one winner, valid phase
 boundaries and durable bid state. The team pinned V0 to
 `12b4314157a22f0b18f1a0931a61eac363e23cce`. P3's working tree incorporates P2's
 merged fixes via `7e80d65820364433b46f96c28874a615f5929a77`. This report records
-engineering and local validation. Final V3 machine measurements and publication
-are deferred.
+engineering and local validation. The [V3 acceptance report](03-scalability/kaggle-phase7-2026-12-19/RESULTS.md)
+adds the matched Kaggle measurements and documents exclusions. Publication remains a team decision.
 
 The original deployment put HTTP, database access, password hashing and scheduled
 settlement in one JVM. Polling repeated the same Dutch term lookup. Direct reads
@@ -83,8 +83,9 @@ auction latency from rejected logins and records dropped work. Its local
 two-process baseline uses the same V3 JAR with features disabled.
 It cannot substitute for a tagged, matched V2 versus V3 release experiment.
 
-Both [post-review regression runs](03-scalability/QA.md) passed all 330 tests,
-including 85 PostgreSQL executions. The V3 gateway retries only GET and HEAD.
+The [final regression](03-scalability/QA.md) passed all 358 tests in each
+cache mode, including 89 PostgreSQL tests, with no skips.
+The V3 gateway retries only GET and HEAD.
 Both Redis processes restarted automatically after exiting. During a separate
 intentional quota outage, the k6 diagnostic probe attributed all 67 rejections
 to 503/1011 across both peers. The probe is excluded from performance results.
@@ -98,7 +99,46 @@ admission counters. The isolated 60/s password spike produced 1,929 capacity
 refusals and all 601 auction reads succeeded. The [results](03-scalability/RESULTS.md)
 separate this series from earlier trials and document the limits of the workload.
 
-## Local release notes and remaining gates
+## Final Kaggle results and acceptance
+
+The [Phase 6 profile](03-scalability/kaggle-phase6-2026-12-18/RESULTS.md)
+uses shared limits of 300 reads/s, 100 writes/s and 15 authentication requests/s,
+with two concurrent BCrypt tasks per JVM. Phase 7 kept this configuration fixed.
+The [input manifest](03-scalability/kaggle-phase7-2026-12-19/core/inputs.json)
+pins the four application builds. All versions sustained about 50 reads/s on
+100,000 auctions. Values below are medians of three rounds on four vCPUs and
+30 GiB. V0 retained SQL logging, so the V1 difference includes profile changes.
+
+| Read-heavy | Accepted P95 ms | Accepted P99 ms | Auction SELECT calls in the top 40 SQL statements |
+|---|---:|---:|---:|
+| V0 | 183.470 | 239.567 | 3,914 |
+| V1 | 171.112 | 185.503 | 3,914 |
+| V2 Single | 173.733 | 186.102 | 3,924 |
+| V2 Dual | 173.049 | 188.387 | 3,950 |
+| V3 Direct | 175.707 | 196.679 | 3,950 |
+| V3 Cache | 171.305 | 193.522 | 2,996 |
+| V3 Final | 175.987 | 197.792 | 2,998 |
+
+Against Direct, Cache reduced read-heavy P95 by 2.51% and observed auction
+SELECT calls by 24.15%. Both fell short of the exploratory 30% and 50% targets.
+Lists and live details still query PostgreSQL. On warm Dutch prices alone,
+the reductions reached 29.90% and 92.6%. Cold price P95 rose 42.4%.
+Admission consumed the warm latency gain in Final.
+
+The [Phase 7 audit](03-scalability/kaggle-phase7-2026-12-19/RESULTS.md)
+accepted 328 of 372 runs. All 39 normal and 19 functional groups had three
+valid rounds, including 18 Dutch races with one winner each and 1,080 Vickrey
+settlements. Of 66 stress groups, 17 lacked three valid rounds. Final returned
+409 price capacity errors (503/2013) across the 500 and 1,000 VU mixed tests.
+No timed run returned 503/1011. Under 40 distributed logins/s, Final preserved
+the independent price stream at the cost of login refusals.
+
+Retain the profile for the measured operating points. The second replica
+preserved reads and settlement during single-node outages. The shared CPU
+budget and load generator limit capacity estimates on other deployments.
+The failed overload points remain outside the accepted operating range.
+
+## V3 release notes and remaining gates
 
 * All API operations keep the existing success envelope. New availability responses
   distinguish quota exhaustion (429/1010), BCrypt capacity (503/1009), admission
@@ -111,7 +151,5 @@ separate this series from earlier trials and document the limits of the workload
 * Local evidence covers PostgreSQL concurrency, auth isolation, shared quotas,
   Redis outage and per-worker survival. Single PostgreSQL, Nginx and Redis services
   remain infrastructure failure points. The deployment requires network isolation.
-* Fixed-machine V3 integration, final quota calibration, representative cold and
-  warm measurements, release review, PR, merge and `phase2-v3` publication are
-  outstanding. Retain all accepted baseline commits, raw samples and team attribution
-  when completing the final comparison.
+* Retain direct reads for low reuse. The team still needs to review the PR,
+  merge it, verify the merged build and publish `phase2-v3`.

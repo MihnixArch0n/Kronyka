@@ -97,6 +97,16 @@ experiments. [The consolidated report](../FINAL_REPORT.md) retains that attribut
 * The V3 proxy retries only GET and HEAD. A write can commit before its response
   is lost. Verify the outcome before any client replay, including cancellation.
 * Admission ceilings protect a shared machine. Per-IP limits group clients behind
-  NAT. Deployment rates, cache benefit on a representative population and fixed-machine
-  comparability remain open. No release PR, tag, production deployment or Kaggle runner
-  is included.
+  NAT. [Phase 6](kaggle-phase6-2026-12-18/RESULTS.md) selected the four-vCPU profile.
+  Repeat calibration for different hardware, traffic mixes or client populations.
+
+## P3 acceptance review
+
+| Work | Evidence and decision |
+|---|---|
+| C01 | [QA](QA.md) covers the V2 PostgreSQL boundary, migration and domain tests. Both workers remain enabled in dual deployments. |
+| C02 | Cache immutable Dutch parameters on reused keys. Live state and counts stay in PostgreSQL. Keep the terminal projection off. The [cache ADR](../adr/ADR-005-cache-aside.md) records expiry and exclusions. |
+| C03 | [Integration results](RESULTS.md) cover concurrent fills, lost callbacks, rollback and replica failure. Phase 7 also probes both Redis processes separately. |
+| C04 | [Protection ADR](../adr/ADR-006-overload-protection.md) covers the trusted proxy, signing keys, password concurrency, quota isolation and controlled refusal. |
+| C05 | [Calibration](kaggle-phase6-2026-12-18/RESULTS.md) and [matched experiments](kaggle-phase7-2026-12-19/RESULTS.md) separate quota, overload, dependency failure and cache effects. |
+| C06 | [Reproduction](KAGGLE.md), [deployment](../../DEPLOYMENT.md) and [release notes](../FINAL_REPORT.md) accompany the measurements. Only complete valid triplets support comparisons. Team review, merge and publication of `phase2-v3` remain pending. |

@@ -149,3 +149,25 @@ Review [cache settings and fault handling](phase2/adr/ADR-005-cache-aside.md)
 and [quota settings and response codes](phase2/adr/ADR-006-overload-protection.md).
 The single-node Redis overlays have independent service names and settings.
 Use the V3 overlay alone on top of the two-node configuration.
+
+### Four-CPU benchmark profile
+
+The [Phase 6 profile](phase2/03-scalability/kaggle-phase6-2026-12-18/RESULTS.md)
+uses two JVMs, five database connections and two BCrypt permits per JVM.
+Supply the same deployment secrets to both replicas through the environment.
+Check for exported V3 overrides before using the file. Shell variables take
+precedence. Pass the same options to every Compose invocation.
+
+```sh
+docker compose --env-file deploy/v3/phase5.env -p kronyka-v3 \
+  -f compose.yaml -f compose.scale.yaml -f compose.v3.yaml config --quiet
+```
+
+For an isolated deployment replace `config --quiet` with `up -d --build --wait`.
+Verify migrations, both JVMs, gateway reads and each Redis independently as
+described in the [handoff](phase2/03-scalability/HANDOFF.md). Compose retains
+its CPU caps and 100 ms admission timeout. The native Kaggle runner shares a
+four-CPU cgroup and uses 400 ms. Applying the file changes quotas and permits
+only. Keep the base settings for unmeasured hosts. To roll back, drain requests
+and recreate both JVMs together without the file or corresponding shell overrides.
+Leave PostgreSQL volumes intact. Rotate the cache namespace after a data restore.

@@ -3,7 +3,7 @@
 This is the integration on `minhnq44_dev` over `7e80d65`, including P2's accepted main merge
 `a7175bb` and the first-commitment retry fix `e4b3534`. See [P2's handoff](../02-reliability/HANDOFF.md)
 and [B06 v0.2](../02-reliability/NOTIFICATION-CONTRACT.md). No new table or migration is required.
-Neither the fixed-machine V3 runner nor release publication is part of this local handoff.
+For benchmark reproduction see [Kaggle](KAGGLE.md) and the [acceptance review](REPORT.md).
 
 ## Run the two-node topology
 
@@ -146,5 +146,5 @@ from all performance comparisons.
   and credentials using only the base and scale files. Recheck migrations, both
   workers and health. Do not roll back the V1 pagination index for a V3 rollback.
   A disconnected write can have committed. Check authoritative state before retrying.
-* Keep the final machine benchmark, threshold review, PR, merge, tag and publication
-  pending. No upstream changes or V3 release claims are part of these commands.
+* After release review, the team can merge the approved PR and tag the reviewed
+  revision. These deployment commands do not publish a release.

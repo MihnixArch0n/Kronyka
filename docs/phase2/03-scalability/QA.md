@@ -1,7 +1,23 @@
 # P3 local integration QA
 
 The [handoff](HANDOFF.md) contains the current deployment and test commands.
-Work is local on the merged V2 base. Fixed-machine validation remains deferred.
+See the [Kaggle evidence](kaggle-phase7-2026-12-19/RESULTS.md) separately.
+
+## Final regression, December 19
+
+The integrated application passed 358 tests in each cache mode including 89
+PostgreSQL tests per mode, with zero skips. See [XML totals](kaggle-phase7-2026-12-19/gradle.json).
+Docker lost connectivity during the first enabled run and 86 tests failed.
+After Docker recovered, the entire enabled suite passed against fresh services.
+Both runs used JDK 25, PostgreSQL 18.7, Redis 7.4.2, the environment from the
+[handoff](HANDOFF.md) and the JVM options below. The enabled namespace was
+`phase7-regression`. No production database was used.
+
+```sh
+./gradlew --offline --max-workers=2 --console=plain test --rerun bootJar
+python -X utf8 -m unittest discover -s deploy/v3
+python -X utf8 -m unittest discover -s src/test/k6/profile
+```
 
 ## December 13 review regression
 
@@ -74,7 +90,7 @@ The following evidence uses the earlier image and measurement schema.
 | C03 | [CommittedCacheTest](../../../src/test/kotlin/example/kronyka/integration/postgres/CommittedCacheTest.kt) checks real transactions and Redis, late fill, loss, rollback, duplicate delivery, rejected loads and corrupt projections. [Docker evidence](evidence/local-2026-12-13/verification.json) checks purchase and settlement across replicas, stampede, pause, disconnect and recovery. |
 | C04 | HTTP tests verify JWT algorithm, subject, signature, expiry and documented errors. The Docker suite verifies IP, user and writer budgets, forwarded headers, 429, 503 and gateway health. AOT training, reload with a different key, missing key refusal and dev startup passed on the JDK 25 image. |
 | C05 | [Original comparison](evidence/local-2026-12-13/COMPARISON.md) covers 15 accepted runs on one image. [Saturation](evidence/local-2026-12-13/saturation-result.json) separately exercises 503/1009. The audit trigger observed eight terminal writes. The two failure/rejoin probes returned 252 successful price reads in total. |
-| C06 | [Consolidation](../FINAL_REPORT.md), [architecture](REPORT.md), ADRs, local reproduction and deployment rollback. Fixed-machine and publication work is deferred. |
+| C06 | [Consolidation](../FINAL_REPORT.md), [architecture](REPORT.md), ADRs, [benchmark reproduction](KAGGLE.md) and deployment rollback. Release publication remains with the team. |
 
 ### Regression method
 

@@ -20,4 +20,5 @@ current integration evidence.
 The checked topology contains one database, one gateway and one instance per
 Redis role. No database or gateway failover is claimed. Deployment secret
 management, TLS and the host network boundary remain operator responsibilities.
-The fixed-machine V3 benchmark and publication gates remain open.
+The [Kaggle audit](03-scalability/kaggle-phase7-2026-12-19/RESULTS.md) records
+the measured limits and excluded runs. Release approval and publication remain open.

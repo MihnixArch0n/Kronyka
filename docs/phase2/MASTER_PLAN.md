@@ -22,6 +22,6 @@ the preceding stage. Keep local evidence separate from release measurements.
 4. Compare disabled features, cache only, limiter only, bulkhead only and all
    controls locally. Treat drops and timeouts as failed repetitions. Preserve
    excluded data and report ranges.
-5. Leave the V3 fixed-machine runner, experiment matrix and release actions
-   pending until the team resumes that scope. Review the threshold evidence and
-   make the deployment decision before tagging the accepted main commit.
+5. The team completed the [Kaggle comparison](03-scalability/kaggle-phase7-2026-12-19/RESULTS.md)
+   using the [calibrated profile](03-scalability/PHASE5.md). Review the overload
+   limits before merging and tagging the tested main commit as `phase2-v3`.
