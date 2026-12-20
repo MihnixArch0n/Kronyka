@@ -2,20 +2,20 @@ package example.kronyka.presentation.controller
 
 import example.kronyka.domain.model.AuctionStatus
 import example.kronyka.domain.model.AuctionType
-import example.kronyka.domain.model.VickreyAuction
-import example.kronyka.domain.service.AuctionService
-import example.kronyka.domain.service.DutchAuctionService
-import example.kronyka.domain.service.VickreyAuctionService
+import example.kronyka.application.AuctionReads
+import example.kronyka.domain.service.AuctionUseCases
 import example.kronyka.presentation.dto.*
-import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.RestController
 import kotlin.uuid.Uuid
 
+/**
+ * Reads use [AuctionReads]. Every write goes through [AuctionUseCases], which runs it as
+ * one transaction and announces the change after commit (ADR-003); the controller opens no transaction.
+ */
 @RestController
 class AuctionController(
-    private val auctionService: AuctionService,
-    private val vickreyAuctionService: VickreyAuctionService,
-    private val dutchAuctionService: DutchAuctionService
+    private val auctionUseCases: AuctionUseCases,
+    private val reads: AuctionReads
 ) : AuctionApi {
 
     override fun getAuctions(
@@ -24,18 +24,17 @@ class AuctionController(
         page: Int,
         size: Int
     ): ApiResponse<AuctionPageResponse> {
-        val auctions = auctionService.getAuctions(type, status, page, size)
+        val auctions = reads.page(type, status, page, size)
         return ApiResponse.success(
             AuctionPageResponse(total = auctions.total, items = auctions.items.map { it.toDetailResponse() })
         )
     }
 
-    @Transactional
     override fun createVickreyAuction(
         sellerId: Uuid,
         request: CreateVickreyAuctionRequest
     ): ApiResponse<CreateAuctionResponse> {
-        val vickreyAuction = vickreyAuctionService.createVickreyAuction(
+        val vickreyAuction = auctionUseCases.createVickreyAuction(
             sellerId = sellerId,
             title = request.title!!,
             startTime = request.startTime!!,
@@ -48,30 +47,25 @@ class AuctionController(
     }
 
     override fun getAuction(id: Uuid): ApiResponse<AuctionDetailResponse> {
-        val auction = auctionService.getAuction(id)
-        val totalCommitments = if (auction is VickreyAuction) {
-            vickreyAuctionService.getCommitmentCount(id)
-        } else null
+        val (auction, totalCommitments) = reads.detail(id)
 
         return ApiResponse.success(auction.toDetailResponse(totalCommitments))
     }
 
-    @Transactional
     override fun cancelAuction(
         id: Uuid,
         sellerId: Uuid
     ): ApiResponse<CancelAuctionResponse> {
-        auctionService.cancelAuction(auctionId = id, userId = sellerId)
+        auctionUseCases.cancelAuction(auctionId = id, sellerId = sellerId)
         return ApiResponse.success(CancelAuctionResponse(auctionId = id))
     }
 
-    @Transactional
     override fun commitBid(
         id: Uuid,
         bidderId: Uuid,
         request: CommitBidRequest
     ): ApiResponse<CommitBidResponse> {
-        val bid = vickreyAuctionService.commitBid(
+        val bid = auctionUseCases.commitBid(
             auctionId = id,
             bidderId = bidderId,
             blindHash = request.blindHash!!,
@@ -81,13 +75,12 @@ class AuctionController(
         return ApiResponse.success(bid.toCommitResponse())
     }
 
-    @Transactional
     override fun revealBid(
         id: Uuid,
         bidderId: Uuid,
         request: RevealBidRequest
     ): ApiResponse<RevealBidResponse> {
-        val bid = vickreyAuctionService.revealBid(
+        val bid = auctionUseCases.revealBid(
             auctionId = id,
             bidderId = bidderId,
             actualBid = request.actualBid!!,
@@ -97,12 +90,11 @@ class AuctionController(
         return ApiResponse.success(bid.toRevealResponse())
     }
 
-    @Transactional
     override fun createDutchAuction(
         sellerId: Uuid,
         request: CreateDutchAuctionRequest
     ): ApiResponse<CreateAuctionResponse> {
-        val auction = dutchAuctionService.createDutchAuction(
+        val auction = auctionUseCases.createDutchAuction(
             sellerId = sellerId,
             title = request.title!!,
             startPrice = request.startPrice!!,
@@ -127,7 +119,7 @@ class AuctionController(
     }
 
     override fun getDutchPrice(id: Uuid): ApiResponse<DutchPriceResponse> {
-        val price = dutchAuctionService.getCurrentPrice(id)
+        val price = reads.price(id)
 
         return ApiResponse.success(
             DutchPriceResponse(
@@ -137,12 +129,11 @@ class AuctionController(
         )
     }
 
-    @Transactional
     override fun buyDutchAuction(
         id: Uuid,
         buyerId: Uuid
     ): ApiResponse<DutchBuyResponse> {
-        val auction = dutchAuctionService.buyNow(
+        val auction = auctionUseCases.buyDutchAuction(
             auctionId = id,
             buyerId = buyerId
         )

@@ -1,4 +1,6 @@
 HELP.md
+.env
+__pycache__/
 .gradle
 build/
 !gradle/wrapper/gradle-wrapper.jar
@@ -38,3 +40,6 @@ out/
 
 ### Kotlin ###
 .kotlin
+
+### Local secrets (compose.scale.yaml reads JWT_SECRET / POSTGRES_PASSWORD from .env) ###
+.env

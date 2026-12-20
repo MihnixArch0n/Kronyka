@@ -1,9 +1,13 @@
 package example.kronyka.presentation.controller
 
 import example.kronyka.domain.service.DutchAuctionService
+import example.kronyka.application.DutchPriceReader
+import example.kronyka.application.DetailReadBusy
+import example.kronyka.application.PriceReadBusy
 import com.ninjasquad.springmockk.MockkBean
 import example.kronyka.domain.model.*
 import example.kronyka.domain.service.AuctionService
+import example.kronyka.domain.service.AuctionUseCases
 import example.kronyka.domain.service.VickreyAuctionService
 import example.kronyka.infrastructure.security.JwtTokenProvider
 import example.kronyka.infrastructure.security.SecurityConfig
@@ -42,8 +46,14 @@ import kotlin.uuid.Uuid
 )
 @AutoConfigureMockMvc(addFilters = true)
 @AutoConfigureRestTestClient
-@Import(GlobalExceptionHandler::class, WebConfig::class, SecurityConfig::class, JwtTokenProvider::class)
+@Import(GlobalExceptionHandler::class, WebConfig::class, SecurityConfig::class, JwtTokenProvider::class,
+    example.kronyka.application.AuctionReads::class)
 class AuctionControllerTest {
+    @MockkBean
+    private lateinit var priceReader: DutchPriceReader
+
+    @MockkBean
+    private lateinit var auctionUseCases: AuctionUseCases
 
     @MockkBean
     private lateinit var auctionService: AuctionService
@@ -190,7 +200,7 @@ class AuctionControllerTest {
             )
 
             every {
-                vickreyAuctionService.createVickreyAuction(
+                auctionUseCases.createVickreyAuction(
                     sellerId = sellerId,
                     title = "Antique Watch",
                     reservePrice = 500_000L,
@@ -233,7 +243,7 @@ class AuctionControllerTest {
             }
 
             verify(exactly = 1) {
-                vickreyAuctionService.createVickreyAuction(
+                auctionUseCases.createVickreyAuction(
                     sellerId = sellerId,
                     title = "Antique Watch",
                     reservePrice = 500_000L,
@@ -328,7 +338,7 @@ class AuctionControllerTest {
             val now = Clock.System.now()
 
             every {
-                vickreyAuctionService.createVickreyAuction(
+                auctionUseCases.createVickreyAuction(
                     any<Uuid>(),
                     any<String>(),
                     any<Instant>(),
@@ -370,7 +380,7 @@ class AuctionControllerTest {
             val now = Clock.System.now()
 
             every {
-                vickreyAuctionService.createVickreyAuction(
+                auctionUseCases.createVickreyAuction(
                     any<Uuid>(),
                     any<String>(),
                     any<Instant>(),
@@ -477,7 +487,7 @@ class AuctionControllerTest {
             val sellerId = Uuid.generateV7()
             val cancelledAuction = sampleVickreyAuction(id = auctionId, sellerId = sellerId, status = AuctionStatus.CANCELLED)
 
-            every { auctionService.cancelAuction(auctionId, sellerId) } returns cancelledAuction
+            every { auctionUseCases.cancelAuction(auctionId, sellerId) } returns cancelledAuction
 
             val response = restTestClient.delete()
                 .uri("/api/auctions/{id}", auctionId)
@@ -496,7 +506,7 @@ class AuctionControllerTest {
                 result.message shouldBe "Auction cancelled successfully"
             }
 
-            verify(exactly = 1) { auctionService.cancelAuction(auctionId, sellerId) }
+            verify(exactly = 1) { auctionUseCases.cancelAuction(auctionId, sellerId) }
         }
 
         @Test
@@ -515,7 +525,7 @@ class AuctionControllerTest {
             val intruderId = Uuid.generateV7()
 
             every {
-                auctionService.cancelAuction(auctionId, intruderId)
+                auctionUseCases.cancelAuction(auctionId, intruderId)
             } throws UnauthorizedAuctionActionException()
 
             val response = restTestClient.delete()
@@ -539,7 +549,7 @@ class AuctionControllerTest {
             val sellerId = Uuid.generateV7()
 
             every {
-                auctionService.cancelAuction(auctionId, sellerId)
+                auctionUseCases.cancelAuction(auctionId, sellerId)
             } throws AuctionCancellationException()
 
             val response = restTestClient.delete()
@@ -563,7 +573,7 @@ class AuctionControllerTest {
             val sellerId = Uuid.generateV7()
 
             every {
-                auctionService.cancelAuction(auctionId, sellerId)
+                auctionUseCases.cancelAuction(auctionId, sellerId)
             } throws InvalidAuctionStateException("Auction canceled or settled")
 
             val response = restTestClient.delete()
@@ -603,7 +613,7 @@ class AuctionControllerTest {
             )
 
             every {
-                vickreyAuctionService.commitBid(
+                auctionUseCases.commitBid(
                     auctionId = auctionId,
                     bidderId = bidderId,
                     blindHash = blindHash,
@@ -640,7 +650,7 @@ class AuctionControllerTest {
             }
 
             verify(exactly = 1) {
-                vickreyAuctionService.commitBid(
+                auctionUseCases.commitBid(
                     auctionId = auctionId,
                     bidderId = bidderId,
                     blindHash = blindHash,
@@ -733,7 +743,7 @@ class AuctionControllerTest {
             val bidderId = Uuid.generateV7()
 
             every {
-                vickreyAuctionService.commitBid(any<Uuid>(), any<Uuid>(), any<String>(), any<Long>())
+                auctionUseCases.commitBid(any<Uuid>(), any<Uuid>(), any<String>(), any<Long>())
             } throws InvalidAuctionStateException("Auction is not in COMMIT phase")
 
             val request = CommitBidRequest(
@@ -764,7 +774,7 @@ class AuctionControllerTest {
             val bidderId = Uuid.generateV7()
 
             every {
-                vickreyAuctionService.commitBid(any<Uuid>(), any<Uuid>(), any<String>(), any<Long>())
+                auctionUseCases.commitBid(any<Uuid>(), any<Uuid>(), any<String>(), any<Long>())
             } throws InvalidDepositException()
 
             val request = CommitBidRequest(
@@ -813,7 +823,7 @@ class AuctionControllerTest {
             )
 
             every {
-                vickreyAuctionService.revealBid(
+                auctionUseCases.revealBid(
                     auctionId = auctionId,
                     bidderId = bidderId,
                     actualBid = actualBid,
@@ -849,7 +859,7 @@ class AuctionControllerTest {
             }
 
             verify(exactly = 1) {
-                vickreyAuctionService.revealBid(
+                auctionUseCases.revealBid(
                     auctionId = auctionId,
                     bidderId = bidderId,
                     actualBid = actualBid,
@@ -916,7 +926,7 @@ class AuctionControllerTest {
             val bidderId = Uuid.generateV7()
 
             every {
-                vickreyAuctionService.revealBid(any<Uuid>(), any<Uuid>(), any<Long>(), any<String>())
+                auctionUseCases.revealBid(any<Uuid>(), any<Uuid>(), any<Long>(), any<String>())
             } throws BidNotFoundException()
 
             val request = RevealBidRequest(
@@ -948,7 +958,7 @@ class AuctionControllerTest {
             val bidderId = Uuid.generateV7()
 
             every {
-                vickreyAuctionService.revealBid(any<Uuid>(), any<Uuid>(), any<Long>(), any<String>())
+                auctionUseCases.revealBid(any<Uuid>(), any<Uuid>(), any<Long>(), any<String>())
             } throws RevealMismatchException()
 
             val request = RevealBidRequest(
@@ -975,9 +985,20 @@ class AuctionControllerTest {
         }
     }
 
-    @org.junit.jupiter.api.Disabled(
-        "Legacy Dutch tests use X-User-Id; replaced by JWT-based DutchAuctionControllerTest"
-    )
+    @Test
+    fun `exhausted price and detail loaders have distinct 503 codes`() {
+        val id = Uuid.generateV7()
+        every { priceReader.price(id) } throws PriceReadBusy()
+        every { auctionService.getAuction(id) } throws DetailReadBusy()
+        for ((suffix, code) in listOf("/price" to 2013, "" to 2014)) {
+            val response = restTestClient.get().uri("/api/auctions/$id$suffix").exchange()
+                .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
+                .expectBody<ApiResponse<Unit>>().returnResult().responseBody.shouldNotBeNull()
+            response.code shouldBe code
+            response.result.shouldBeNull()
+        }
+    }
+
     @Nested
     @DisplayName("Dutch Auction API Tests")
     inner class DutchAuctionTests {
@@ -1012,7 +1033,7 @@ class AuctionControllerTest {
             val auction = sampleDutchAuction(sellerId = sellerId)
 
             every {
-                dutchAuctionService.createDutchAuction(
+                auctionUseCases.createDutchAuction(
                     sellerId = sellerId,
                     title = "Dutch Test Auction",
                     startPrice = 10_000_000L,
@@ -1099,10 +1120,9 @@ class AuctionControllerTest {
             )
 
             every {
-                dutchAuctionService.buyNow(
+                auctionUseCases.buyDutchAuction(
                     auctionId = auctionId,
-                    buyerId = buyerId,
-                    now = any<Instant>()
+                    buyerId = buyerId
                 )
             } returns auction
 
@@ -1132,10 +1152,9 @@ class AuctionControllerTest {
             val buyerId = Uuid.parse("550e8400-e29b-41d4-a716-446655440000")
 
             every {
-                dutchAuctionService.buyNow(
+                auctionUseCases.buyDutchAuction(
                     auctionId = auctionId,
-                    buyerId = buyerId,
-                    now = any<Instant>()
+                    buyerId = buyerId
                 )
             } throws DutchPurchaseConflictException()
 
@@ -1160,10 +1179,7 @@ class AuctionControllerTest {
             val auctionId = Uuid.generateV7()
 
             every {
-                dutchAuctionService.getCurrentPrice(
-                    auctionId = auctionId,
-                    now = any<Instant>()
-                )
+                priceReader.price(auctionId)
             } throws AuctionNotFoundException()
 
             val response = restTestClient.get()

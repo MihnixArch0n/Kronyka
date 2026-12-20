@@ -1,10 +1,12 @@
 package example.kronyka.presentation.controller
 
+import example.kronyka.application.DutchPriceReader
 import com.ninjasquad.springmockk.MockkBean
 import example.kronyka.domain.model.AuctionStatus
 import example.kronyka.domain.model.AuctionType
 import example.kronyka.domain.model.DutchAuction
 import example.kronyka.domain.service.AuctionService
+import example.kronyka.domain.service.AuctionUseCases
 import example.kronyka.domain.service.DutchAuctionService
 import example.kronyka.domain.service.VickreyAuctionService
 import example.kronyka.infrastructure.config.WebConfig
@@ -35,11 +37,17 @@ import kotlin.uuid.Uuid
 )
 @AutoConfigureMockMvc(addFilters = true)
 @Import(
+    example.kronyka.application.AuctionReads::class,
     GlobalExceptionHandler::class,
     WebConfig::class,
     SecurityConfig::class
 )
 class DutchAuctionControllerTest {
+    @MockkBean
+    private lateinit var priceReader: DutchPriceReader
+
+    @MockkBean
+    private lateinit var auctionUseCases: AuctionUseCases
 
     @MockkBean
     private lateinit var auctionService: AuctionService
@@ -123,7 +131,7 @@ class DutchAuctionControllerTest {
         val auction = sampleDutchAuction(sellerId = sellerId)
 
         every {
-            dutchAuctionService.createDutchAuction(
+            auctionUseCases.createDutchAuction(
                 sellerId = sellerId,
                 title = "Dutch Test Auction",
                 startPrice = 10_000_000L,
@@ -176,10 +184,9 @@ class DutchAuctionControllerTest {
         )
 
         every {
-            dutchAuctionService.buyNow(
+            auctionUseCases.buyDutchAuction(
                 auctionId = auctionId,
-                buyerId = buyerId,
-                now = any<Instant>()
+                buyerId = buyerId
             )
         } returns auction
 

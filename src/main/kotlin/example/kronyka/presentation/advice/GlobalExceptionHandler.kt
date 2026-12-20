@@ -1,11 +1,14 @@
 package example.kronyka.presentation.advice
 
-import example.kronyka.domain.model.DutchPurchaseConflictException
-import example.kronyka.domain.model.AppException
+import example.kronyka.application.AuthCapacityExhausted
+import example.kronyka.application.DetailReadBusy
+import example.kronyka.application.PriceReadBusy
 import example.kronyka.domain.model.AuctionCancellationException
 import example.kronyka.domain.model.AuctionException
 import example.kronyka.domain.model.AuctionNotFoundException
+import example.kronyka.domain.model.AuthException
 import example.kronyka.domain.model.BidNotFoundException
+import example.kronyka.domain.model.DutchPurchaseConflictException
 import example.kronyka.domain.model.InvalidAuctionStateException
 import example.kronyka.domain.model.InvalidAuctionTimeException
 import example.kronyka.domain.model.InvalidAuctionTypeException
@@ -27,6 +30,24 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 @RestControllerAdvice
 class GlobalExceptionHandler {
+    @ExceptionHandler(AuthCapacityExhausted::class)
+    fun handleAuthCapacityExhausted(): ResponseEntity<ApiResponse<Unit>> {
+        val code = ErrorCode.AUTH_CAPACITY_EXHAUSTED
+        return ResponseEntity.status(code.httpStatus).body(ApiResponse.error<Unit>(code, code.message))
+    }
+
+    @ExceptionHandler(PriceReadBusy::class)
+    fun handlePriceReadBusy(): ResponseEntity<ApiResponse<Unit>> {
+        val code = ErrorCode.PRICE_READ_BUSY
+        return ResponseEntity.status(code.httpStatus).body(ApiResponse.error<Unit>(code, code.message))
+    }
+
+
+    @ExceptionHandler(DetailReadBusy::class)
+    fun handleDetailReadBusy(): ResponseEntity<ApiResponse<Unit>> {
+        val code = ErrorCode.DETAIL_READ_BUSY
+        return ResponseEntity.status(code.httpStatus).body(ApiResponse.error<Unit>(code, code.message))
+    }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException::class)
     fun handleTypeMismatch(ex: MethodArgumentTypeMismatchException): ResponseEntity<ApiResponse<Unit>> {
@@ -35,11 +56,13 @@ class GlobalExceptionHandler {
             .body(ApiResponse.error<Unit>(errorCode, "Invalid value for parameter '${ex.name}'"))
     }
 
-    @ExceptionHandler(AppException::class)
-    fun handleAppException(
-        ex: AppException
-    ): ResponseEntity<ApiResponse<Unit>> {
-        val errorCode = ex.errorCode
+    @ExceptionHandler(AuthException::class)
+    fun handleAuthException(ex: AuthException): ResponseEntity<ApiResponse<Unit>> {
+        val errorCode = when (ex) {
+            is AuthException.UsernameTaken -> ErrorCode.USER_ALREADY_EXISTS
+            is AuthException.InvalidCredentials -> ErrorCode.INVALID_CREDENTIALS
+            is AuthException.UserNotFound -> ErrorCode.USER_NOT_FOUND
+        }
         val response = ApiResponse.error<Unit>(errorCode, ex.message ?: errorCode.message)
         return ResponseEntity.status(errorCode.httpStatus).body(response)
     }

@@ -1,6 +1,6 @@
 package example.kronyka.presentation.controller
 
-import example.kronyka.domain.model.AppException
+import example.kronyka.domain.model.AuthException
 import example.kronyka.domain.repository.UserRepository
 import example.kronyka.domain.service.AuthService
 import example.kronyka.infrastructure.security.JwtTokenProvider
@@ -74,6 +74,11 @@ class AuthController(
                         ]
                     )
                 ]
+            ),
+            SwaggerApiResponse(
+                responseCode = "503",
+                description = "BCrypt capacity exhausted (1009)",
+                content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiResponse::class))]
             )
         ]
     )
@@ -140,6 +145,11 @@ class AuthController(
                         ]
                     )
                 ]
+            ),
+            SwaggerApiResponse(
+                responseCode = "503",
+                description = "BCrypt capacity exhausted (1009)",
+                content = [Content(mediaType = "application/json", schema = Schema(implementation = ApiResponse::class))]
             )
         ]
     )
@@ -219,7 +229,7 @@ class AuthController(
         @AuthenticationPrincipal userId: Uuid
     ): ResponseEntity<ApiResponse<UserProfileResponse>> = runBlocking {
         val user = userRepository.findById(userId)
-            ?: throw AppException(ErrorCode.USER_NOT_FOUND, "User not found")
+            ?: throw AuthException.UserNotFound()
 
         val response = UserProfileResponse(
             userId = user.id,
