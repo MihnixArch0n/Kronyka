@@ -174,7 +174,7 @@ def sample_issues(directory, manifest, metrics, *, separate_recovery=False):
     return errors
 
 
-def audit(root):
+def audit(root, *, family=None):
     session = fields(root / "session.txt")
     versions = session["versions"].split()
     quick = session["suite"] == "quick"
@@ -186,17 +186,22 @@ def audit(root):
         raise ValueError("Unsupported protocol")
     current = revision != "1"
     cases = {"1": workloads, "2": matrix_v2, "3": matrix}[revision]
+    if family is not None:
+        from phase7 import family_matrix, family_versions
+        if revision != "3" or quick or versions != family_versions(family):
+            raise ValueError("Unexpected Phase 7 session")
+        cases = lambda version, quick: family_matrix(family, version)
     if current:
         plan = {v: [name for name, _, _ in cases(v, quick)] for v in versions}
         if json.loads((root / "plan.json").read_text()) != plan:
             issues.append("Plan mismatch")
-        if not quick and not set(FLAGS).issubset(versions):
+        if family is None and not quick and not set(FLAGS).issubset(versions):
             issues.append("Missing login controls")
         if rounds != (1 if quick else 3):
             issues.append("Unexpected round count")
     if session.get("script_exit_code") != "0":
         issues.append("Runner did not finish successfully")
-    if not quick and (rounds < 3 or not set(VERSIONS).issubset(versions)):
+    if not quick and (rounds < 3 or (family is None and not set(VERSIONS).issubset(versions))):
         issues.append("Incomplete full comparison")
     expected = {f"r{r}-{v}-{name}": (v, scenario) for v in versions for r in range(1, rounds + 1)
                 for name, scenario, _ in cases(v, quick)}
